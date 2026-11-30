@@ -15,3 +15,4 @@ class BoxDecision:
     observation_quality: str='unknown'
     support_width_ms: float | None=None
     note: str='visual event estimate'
+    hold_ms: float=25.0

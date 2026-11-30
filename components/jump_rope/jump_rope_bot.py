@@ -1,7 +1,7 @@
 """Full-frame event prediction and nonblocking 25ms jump input."""
 from collections import deque
 from dataclasses import asdict
-import ctypes,logging,threading,time
+import ctypes,logging,os,threading,time
 import cv2
 import win32api,win32con,win32gui
 from window_control import BotConfig,WindowController,GameNotFoundError
@@ -9,8 +9,20 @@ from vision import GameCapture,StartupScreen,StartupNavigator,NoFreshFrameError,
 from shared_gate import EventRoundGate
 from timing_control import control_config
 from controller.policy import ArcCarryPolicy
+from controller.fsm_policy import OptimizedJumpPolicy
 from input_timer import TimedPulse,InputRejected
 LOG=logging.getLogger('jump-rope-auto')
+
+
+def _build_policy(timing_position, *, backend=None):
+    cfg = control_config(timing_position, backend=backend)
+    selected = os.environ.get('JUMPROPE_POLICY', 'v01').strip().lower()
+    if selected == 'baseline':
+        return ArcCarryPolicy('jump-rope', cfg)
+    if selected == 'v02':
+        from controller.kalman_phase import V02KalmanPolicy
+        return V02KalmanPolicy('jump-rope', cfg)
+    return OptimizedJumpPolicy('jump-rope', cfg)
 
 def visible_hearts(crop):
     import numpy as np
@@ -23,8 +35,8 @@ class JumpRopeBot(WindowController):
     def __init__(self,config=None,*,detector=None,pulse_factory=TimedPulse,score_notify=lambda _score:None,
                  diagnostic_session=None,diagnostic_round=1,**kwargs):
         super().__init__(config,**kwargs)
-        self.detector=detector;self.control=ArcCarryPolicy('jump-rope',control_config(
-            self.config.timing_position,backend=getattr(detector,'backend',None)))
+        self.detector=detector;self.control=_build_policy(
+            self.config.timing_position,backend=getattr(detector,'backend',None))
         self.pulse_factory=pulse_factory;self.pulse=None
         self.gate_type=type('SessionGate',(EventRoundGate,),{})
         self.frame_id=0;self._last_hearts=None
@@ -61,7 +73,7 @@ class JumpRopeBot(WindowController):
             context['down_ns']=returned;self.control.commit_jump(returned)
             self.last_tap_at=returned/1e9;self.input_times.append(self.last_tap_at)
         elif context.get('down_ns') is not None:
-            self.input_pulses.append(dict(down=context['down_ns']/1e9,up=returned/1e9,requested_ms=25,
+            self.input_pulses.append(dict(down=context['down_ns']/1e9,up=returned/1e9,requested_ms=context.get('requested_ms',25),
                 actual_ms=(returned-context['down_ns'])/1e6,frame_id=context['frame_id'],release_reason=reason,
                   native_down_call_ms=(context['down_ns']-context.get('native_down_begin_ns',context['down_ns']))/1e6,
                   native_up_call_ms=(returned-context['native_up_begin_ns'])/1e6,
@@ -77,7 +89,7 @@ class JumpRopeBot(WindowController):
         h,w=frame.shape[:2];screen_point=win32gui.ClientToScreen(self._hwnd,(round(w*point[0]),round(h*point[1])))
         if win32api.GetCursorPos()!=screen_point:win32api.SetCursorPos(screen_point)
         context=dict(frame_id=self.frame_id,source_size=(w,h),expires_ns=decision.valid_until_ns,capture_ns=stamp,down_ns=None)
-        return self.pulse.press(context,valid_until_ns=decision.valid_until_ns)
+        return self.pulse.press(context,valid_until_ns=decision.valid_until_ns,hold_ms=getattr(decision,'hold_ms',25.0))
     def _loop(self):
         self._running.set();self.stop_reason='stopped';capture=None;timings=deque(maxlen=10000);recorder=None
         try:
@@ -86,8 +98,8 @@ class JumpRopeBot(WindowController):
             if self.detector is None:
                 from detector import FullFrameDetector
                 self.detector=FullFrameDetector(stopped=self._stopped)
-                self.control=ArcCarryPolicy('jump-rope',control_config(
-                    self.config.timing_position,backend=self.detector.backend))
+                self.control=_build_policy(
+                    self.config.timing_position,backend=self.detector.backend)
             if self._stopped():return
             self.gate_type.reset_cache();gate=self.gate_type();screen=StartupScreen();navigator=StartupNavigator(screen)
             self.focus_recovery.note('capture_initialization_begin',target_hwnd=self._hwnd)

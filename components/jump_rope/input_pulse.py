@@ -20,18 +20,21 @@ class Pulse:
         self._thread = threading.Thread(target=self._loop, name='jump-input-release', daemon=True)
         self._thread.start()
 
-    def press(self, context, *, valid_until_ns):
+    def press(self, context, *, valid_until_ns, hold_ms=None):
         with self._condition:
             self.last_rejection = ('closed' if self._closed else 'input_error' if self.error else
                                    'held' if self._context is not None else
                                    'expired' if valid_until_ns is not None and self._clock() > valid_until_ns else None)
             if self.last_rejection:
                 return False
+            duration_ms = 25.0 if hold_ms is None else max(8.0, min(45.0, float(hold_ms)))
+            if isinstance(context, dict):
+                context['requested_ms'] = duration_ms
             self._context = context
             try:
                 # Use native DOWN return time, before metadata bookkeeping.
                 down_ns = self._down(context)
-                self._deadline = down_ns + 25_000_000
+                self._deadline = down_ns + int(round(duration_ms * 1_000_000))
             except InputRejected as rejection:
                 # No input has been delivered. Do not emit a phantom UP or
                 # poison the owner after an ordinary freshness cancellation.
