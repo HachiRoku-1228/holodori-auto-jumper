@@ -91,10 +91,85 @@ def test_buffers_reused_frames_owned_resize_and_close_release(desktop, monkeypat
 
 
 def test_backend_validation():
-    for backend in ('screen', 'printwindow', 'dxgi'):
+    for backend in ('screen', 'printwindow', 'dxgi', 'mss', 'auto'):
         BotConfig(capture_backend=backend).validate()
     with pytest.raises(ValueError):
         BotConfig(capture_backend='cached').validate()
+
+
+def test_dxgi_probe_recovers_from_unsupported_error(desktop, monkeypatch):
+    import gpu_adapters
+    monkeypatch.setattr(gpu_adapters, 'adapter_inventory', lambda: [
+        {'device_id': 0, 'software': False},
+        {'device_id': 1, 'software': False},
+    ])
+    attempts = []
+    good_cam = fake_dxgi(desktop, iter([]))
+
+    def factory(**kwargs):
+        attempts.append((kwargs.get('device_idx'), kwargs.get('output_idx')))
+        if kwargs.get('device_idx') == 0 and kwargs.get('output_idx') == 1:
+            return good_cam
+        err = OSError('DXGI_ERROR_UNSUPPORTED (-2005270524)')
+        err.hresult = -2005270524
+        raise err
+
+    cap = vision.DxgiCapture(123, camera_factory=factory, probe_adapters=True, max_devices=2, max_outputs=2)
+    try:
+        assert cap.camera is good_cam
+        assert cap.selected_device_idx == 0 and cap.selected_output_idx == 1
+        assert (None, None) in attempts and (0, 0) in attempts
+    finally:
+        cap.close()
+
+
+def test_game_capture_dxgi_falls_back_to_mss_on_unsupported(desktop):
+    frame_bgra = np.full((80, 100, 4), 77, np.uint8)
+    closed = []
+
+    class FakeMss:
+        def grab(self, region):
+            assert region == {'left': 100, 'top': 100, 'width': 100, 'height': 80}
+            return frame_bgra
+
+        def close(self):
+            closed.append(True)
+
+    def failing_dxgi(*_args, **_kwargs):
+        raise vision.DxgiUnsupportedError('(-2005270524, unsupported)')
+
+    gc = vision.GameCapture(
+        123,
+        backend='dxgi',
+        dxgi_factory=failing_dxgi,
+        mss_factory=lambda hwnd: vision.MssCapture(hwnd, sct_factory=FakeMss),
+    )
+    assert gc.active_backend == 'mss'
+    assert 'DxgiUnsupportedError' in gc.fallback_reason
+    grabbed = gc.grab()
+    assert grabbed.shape == (80, 100, 3) and np.all(grabbed == 77)
+    gc.close()
+    gc.close()
+    assert closed == [True]
+    with pytest.raises(RuntimeError, match='closed'):
+        gc.grab()
+
+
+def test_mss_capture_rejects_window_move_during_grab(desktop):
+    class MovingMss:
+        def grab(self, _region):
+            desktop.rect = (110, 100, 210, 180)
+            return np.zeros((80, 100, 4), np.uint8)
+
+        def close(self):
+            pass
+
+    cap = vision.MssCapture(123, sct_factory=MovingMss)
+    try:
+        with pytest.raises(RuntimeError, match='尺寸改變'):
+            cap.grab()
+    finally:
+        cap.close()
 
 
 def fake_dxgi(desktop, frames):

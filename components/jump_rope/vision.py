@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 from pathlib import Path
 import sys
 import time
@@ -13,6 +14,8 @@ import win32gui
 import win32api
 import win32ui
 import win32con
+
+LOG = logging.getLogger('jump-rope-auto')
 
 
 class FocusLostError(RuntimeError):
@@ -25,6 +28,19 @@ class NoFreshFrameError(RuntimeError):
 
 class RecoveredFrameGap(NoFreshFrameError):
     """Fresh capture resumed after a gap; discard it and reset tracking."""
+
+
+class DxgiUnsupportedError(RuntimeError):
+    """DXGI Desktop Duplication is unavailable on all probed adapters/outputs."""
+
+
+def _is_dxgi_unsupported(error: BaseException) -> bool:
+    """Return True if an exception indicates DXGI_ERROR_UNSUPPORTED or similar init failure."""
+    hresult = getattr(error, 'hresult', None)
+    if hresult in (-2005270524, 0x887A0004 - 2**32, 0x887A0004):
+        return True
+    msg = str(error).lower()
+    return '-2005270524' in msg or '0x887a0004' in msg or 'dxgi' in msg or 'unsupported' in msg
 
 
 class PrintWindowCapture:
@@ -141,31 +157,134 @@ class ScreenCapture:
             self.closed = True
 
 
+class MssCapture:
+    """Fallback desktop capture via mss with identical foreground/client geometry guards."""
+
+    def __init__(self, hwnd, *, sct_factory=None):
+        self.guard = ScreenCapture(hwnd)
+        if sct_factory is None:
+            import mss
+            sct_factory = mss.mss
+        self._sct = sct_factory()
+        self.closed = False
+
+    def grab(self):
+        if self.closed:
+            raise RuntimeError('Capture is closed')
+        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        rect = self.guard._visible_client()
+        x, y, width, height = rect
+        shot = self._sct.grab({'left': x, 'top': y, 'width': width, 'height': height})
+        frame = np.asarray(shot, dtype=np.uint8)[:, :, :3].copy()
+        if frame.shape != (height, width, 3):
+            raise RuntimeError('MSS 畫面尺寸不吻合；已停止')
+        if self.guard._visible_client() != rect:
+            raise RuntimeError('擷取期間視窗位置或尺寸改變；已停止')
+        return frame
+
+    def close(self):
+        if not self.closed:
+            try:
+                close_fn = getattr(self._sct, 'close', None)
+                if close_fn is not None:
+                    close_fn()
+            finally:
+                self.guard.close()
+                self.closed = True
+
+
+def _dxgi_probe_candidates(max_devices=4, max_outputs=4):
+    """Order (device_idx, output_idx) probe pairs, starting with default then iGPU/dGPU."""
+    candidates = [(None, None)]
+    device_order = []
+    try:
+        from gpu_adapters import adapter_inventory
+        adapters = [a for a in adapter_inventory() if not a.get('software')]
+        # Prioritize device 0 (typically laptop iGPU driving internal display), then others.
+        adapters.sort(key=lambda a: (0 if a['device_id'] == 0 else 1, a['device_id']))
+        device_order = [a['device_id'] for a in adapters]
+    except Exception:
+        pass
+    for idx in range(max_devices):
+        if idx not in device_order:
+            device_order.append(idx)
+    for dev in device_order:
+        for out in range(max_outputs):
+            candidates.append((dev, out))
+    return candidates
+
+
 class DxgiCapture:
-    """Fresh desktop-duplication frames with the same visible-client guard.
+    """Fresh desktop-duplication frames with multi-adapter probing and visible-client guard.
 
     Synchronous grabs only: no buffered old frames or synthetic video mode.
     This backend currently supports a game wholly on the primary monitor.
     """
     def __init__(self, hwnd, *, camera_factory=None, clock=time.perf_counter,
-                 sleeper=time.sleep, fresh_timeout=.5, stop_requested=lambda:False):
+                 sleeper=time.sleep, fresh_timeout=.5, stop_requested=lambda:False,
+                 probe_adapters=None, max_devices=4, max_outputs=4):
         self.guard = ScreenCapture(hwnd)
         self.clock, self.sleeper = clock, sleeper
         self.stop_requested = stop_requested
         self.fresh_timeout = fresh_timeout
         self.capture_events = []
+        self.probe_log = []
+        self.selected_device_idx = None
+        self.selected_output_idx = None
         self.closed = False
         self.camera = None
         ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
         user = ctypes.windll.user32
+        expected_size = (user.GetSystemMetrics(0), user.GetSystemMetrics(1))
+        if probe_adapters is None:
+            probe_adapters = camera_factory is None
         if camera_factory is None:
             import dxcam
             camera_factory = dxcam.create
-        self.camera = camera_factory(output_color='BGR', backend='dxgi', max_buffer_len=2)
-        if (self.camera.width, self.camera.height) != (user.GetSystemMetrics(0), user.GetSystemMetrics(1)):
-            self.camera.release()
-            self.camera = None
+
+        if not probe_adapters:
+            self.camera = camera_factory(output_color='BGR', backend='dxgi', max_buffer_len=2)
+            if (self.camera.width, self.camera.height) != expected_size:
+                self.camera.release()
+                self.camera = None
+                raise RuntimeError('DXGI 輸出與主螢幕不吻合；已停止')
+            return
+
+        opened_wrong_size = False
+        for dev, out in _dxgi_probe_candidates(max_devices=max_devices, max_outputs=max_outputs):
+            kwargs = dict(output_color='BGR', backend='dxgi', max_buffer_len=2)
+            if dev is not None:
+                kwargs['device_idx'] = dev
+            if out is not None:
+                kwargs['output_idx'] = out
+            cam = None
+            try:
+                cam = camera_factory(**kwargs)
+                if (cam.width, cam.height) == expected_size:
+                    self.camera = cam
+                    self.selected_device_idx = dev
+                    self.selected_output_idx = out
+                    self.probe_log.append(dict(device_idx=dev, output_idx=out, status='ok',
+                                               size=[cam.width, cam.height]))
+                    return
+                opened_wrong_size = True
+                self.probe_log.append(dict(device_idx=dev, output_idx=out, status='size_mismatch',
+                                           size=[cam.width, cam.height], expected=list(expected_size)))
+                cam.release()
+            except Exception as error:
+                if cam is not None:
+                    try:
+                        cam.release()
+                    except Exception:
+                        pass
+                self.probe_log.append(dict(device_idx=dev, output_idx=out, status='error',
+                                           error=f'{type(error).__name__}: {error}'))
+
+        if opened_wrong_size:
             raise RuntimeError('DXGI 輸出與主螢幕不吻合；已停止')
+        summary = '; '.join(f"({p['device_idx']},{p['output_idx']}): {p.get('error', p['status'])}"
+                            for p in self.probe_log[:4])
+        raise DxgiUnsupportedError(f'DXGI 擷取初始化失敗（已探測 {len(self.probe_log)} 組輸出）: {summary}')
 
     def grab(self):
         if self.closed:
@@ -214,12 +333,32 @@ class DxgiCapture:
 
 
 class GameCapture:
-    def __init__(self, hwnd, backend='screen', *, stop_requested=lambda:False):
-        if backend not in ('screen', 'printwindow', 'dxgi'):
+    def __init__(self, hwnd, backend='screen', *, stop_requested=lambda: False,
+                 allow_fallback=True, dxgi_factory=None, mss_factory=None):
+        if backend not in ('screen', 'printwindow', 'dxgi', 'mss', 'auto'):
             raise ValueError('Unknown capture backend')
         self.backend = backend
-        self.impl = {'screen': ScreenCapture, 'printwindow': PrintWindowCapture,
-                     'dxgi': DxgiCapture}[backend](hwnd, **({'stop_requested':stop_requested} if backend=='dxgi' else {}))
+        self.active_backend = backend
+        self.fallback_reason = None
+        dxgi_ctor = dxgi_factory or DxgiCapture
+        mss_ctor = mss_factory or MssCapture
+        if backend in ('dxgi', 'auto'):
+            try:
+                self.impl = dxgi_ctor(hwnd, stop_requested=stop_requested)
+                self.active_backend = 'dxgi'
+            except Exception as error:
+                if not allow_fallback:
+                    raise
+                self.fallback_reason = f'{type(error).__name__}: {error}'
+                LOG.warning('DXGI 擷取不可用，自動降級為 MSS 擷取：%s', self.fallback_reason)
+                self.impl = mss_ctor(hwnd)
+                self.active_backend = 'mss'
+        elif backend == 'mss':
+            self.impl = mss_ctor(hwnd)
+        elif backend == 'printwindow':
+            self.impl = PrintWindowCapture(hwnd)
+        else:
+            self.impl = ScreenCapture(hwnd)
 
     def grab(self):
         return self.impl.grab()

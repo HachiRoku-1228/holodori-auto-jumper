@@ -44,8 +44,8 @@ class BotConfig:
             raise ValueError("result_postroll must be between 0 and 5 seconds")
         if not 15 <= self.target_fps <= 60:
             raise ValueError('target_fps must be between 15 and 60')
-        if self.capture_backend not in ('screen', 'printwindow', 'dxgi'):
-            raise ValueError('capture_backend must be screen, printwindow or dxgi')
+        if self.capture_backend not in ('screen', 'printwindow', 'dxgi', 'mss', 'auto'):
+            raise ValueError('capture_backend must be screen, printwindow, dxgi, mss or auto')
         if not self.diagnostics_enabled and self.record_path is not None:
             raise ValueError('Diagnostics disabled requires record_path=None')
 

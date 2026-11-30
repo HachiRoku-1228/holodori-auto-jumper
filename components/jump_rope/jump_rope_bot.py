@@ -96,7 +96,10 @@ class JumpRopeBot(WindowController):
                 camera=getattr(getattr(capture,'impl',None),'camera',None)
                 details={key:getattr(camera,key,None) for key in ('width','height','device_idx','output_idx')}
                 self.focus_recovery.note('capture_initialization_ready',target_hwnd=self._hwnd,
-                    backend=self.config.capture_backend,camera=details)
+                    backend=self.config.capture_backend,
+                    active_backend=getattr(capture,'active_backend',self.config.capture_backend),
+                    fallback_reason=getattr(capture,'fallback_reason',None),
+                    camera=details)
             self.pulse=self.pulse_factory(lambda c:self._native('down',c),lambda c,r:self._native('up',c,r))
             score_guard=None
             if self.config.score_limit is not None:
