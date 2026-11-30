@@ -1,6 +1,7 @@
 """V0.1 Optimized Jump Policy: Strict Anti-Duplicate FSM + Bounded Dropout Tolerance."""
 from __future__ import annotations
 
+import numpy as np
 from dataclasses import replace
 from .actor_landing import LandingPlayer
 from .policy import ArcCarryPolicy
@@ -8,23 +9,58 @@ from .speed import speed_lead_ms
 
 
 class DropoutTolerantPlayer(LandingPlayer):
-    """Preserve ground tracking across brief (<=80 ms) single/multi-frame marker dropouts."""
+    """Preserve ground tracking across brief (<=80 ms) single/multi-frame marker dropouts and reject 1-3 frame outliers."""
 
     def reset(self):
         super().reset()
         self._last_valid_marker = None
         self._last_valid_marker_ns = None
         self.marker_carried = False
+        self._outlier_streak = 0
+        self.marker_outlier_rejected = False
 
     def commit_jump(self, down_ns):
         super().commit_jump(down_ns)
         self.marker_carried = False
+        self._outlier_streak = 0
+        self.marker_outlier_rejected = False
 
     def _player(self, marker, shape, now):
         self.marker_carried = False
+        self.marker_outlier_rejected = False
+        if (
+            marker is not None
+            and self.ground is not None
+            and self._last_valid_marker is not None
+            and self._last_valid_marker_ns is not None
+            and 0 < (now - self._last_valid_marker_ns) <= 80_000_000
+        ):
+            h, w = shape
+            x0, y0, x1, y1 = marker
+            if np.isfinite(marker).all() and 0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h:
+                x, y = (x0 + x1) / 2 / w, (y0 + y1) / 2 / h
+                lx0, ly0, lx1, ly1 = self._last_valid_marker
+                lx, _ = (lx0 + lx1) / 2 / w, (ly0 + ly1) / 2 / h
+                is_outlier = (
+                    not (self.config["main_x_range"][0] <= x <= self.config["main_x_range"][1])
+                    or abs(x - lx) > self.config["marker_x_jump"]
+                    or (
+                        self.player_state in ("grounded", "confirming_ground")
+                        and (self.last_down_ns is None or (now - self.last_down_ns) > 500_000_000)
+                        and (self.ground - y) > 0.16
+                    )
+                )
+                if is_outlier and self._outlier_streak < 3:
+                    self._outlier_streak += 1
+                    self.marker_outlier_rejected = True
+                    marker = None
+                else:
+                    self._outlier_streak = 0
+
         if marker is not None:
             self._last_valid_marker = marker
             self._last_valid_marker_ns = now
+            self._outlier_streak = 0
             return super()._player(marker, shape, now)
 
         # Carry marker only if already grounded/confirming and gap is tiny (<=80ms)
@@ -64,16 +100,36 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         enable_late_rescue: bool = True,
         max_occlusion_carry_ms: float = 180.0,
         late_rescue_min_ms: float = 35.0,
+        floor_late_rescue_min_ms: float = 110.0,
     ):
         self.enable_dropout_carry = enable_dropout_carry
         self.enable_late_rescue = enable_late_rescue
         self.max_occlusion_carry_ns = int(max_occlusion_carry_ms * 1_000_000)
         self.late_rescue_min_ms = float(late_rescue_min_ms)
+        self.floor_late_rescue_min_ms = float(floor_late_rescue_min_ms)
         super().__init__(name, config)
         if enable_dropout_carry:
             self.actor = DropoutTolerantPlayer(config)
         self.fsm_state = "INIT_GROUNDING"
         self.suppressed_duplicates = 0
+
+    @staticmethod
+    def _half_b_floor_boost_ms(
+        family: str | None,
+        phase: float | None,
+        frequency_hz: float | None,
+    ) -> float:
+        """Return lead boost (0-42ms) for asymmetric slow floor HALF_B (phase 0.45-0.78)."""
+        if (
+            family != "floor"
+            or phase is None
+            or not (0.45 <= float(phase) < 0.78)
+            or frequency_hz is None
+            or not (0.25 <= float(frequency_hz) < 0.72)
+        ):
+            return 0.0
+        scale = max(0.0, min(1.0, (0.72 - float(frequency_hz)) / (0.72 - 0.58)))
+        return 42.0 * scale
 
     def reset(self):
         super().reset()
@@ -113,10 +169,29 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         fsm_state = self._update_fsm_state(int(stamp), d.ready)
         diag["fsm_state"] = fsm_state
         diag["marker_carried"] = bool(getattr(self.actor, "marker_carried", False))
+        diag["marker_outlier_rejected"] = bool(getattr(self.actor, "marker_outlier_rejected", False))
         diag["suppressed_duplicate"] = False
+
+        half_b_boost = self._half_b_floor_boost_ms(family, d.phase, d.frequency_hz)
+        diag["half_b_boost_ms"] = round(half_b_boost, 1)
 
         if d.reason in ("noncausal_frame", "expired_frame"):
             return d
+
+        ec = diag.get("event_center_ms")
+        fmass = diag.get("family_mass", 0.0)
+
+        # Proactive stale reservation clearing on every frame (even airborne / unobserved)
+        if self.floor_pending is not None and family == "floor" and ec is not None and fmass >= 0.70:
+            res_ev_ms = (self.floor_pending["event_ns"] - now) / 1e6
+            if abs(ec - res_ev_ms) > 65.0:
+                self.floor_pending = None
+                self.floor_evidence.clear()
+        if self.arc_pending is not None and family == "arc" and ec is not None and fmass >= 0.70:
+            res_ev_ms = (self.arc_pending["event_ns"] - now) / 1e6
+            if abs(ec - res_ev_ms) > 60.0:
+                self.arc_pending = None
+                self.arc_evidence.clear()
 
         # 1) Guard against stale floor_reservation_due / arc_reservation_due
         if d.jump and d.reason in ("floor_reservation_due", "arc_reservation_due"):
@@ -125,16 +200,20 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
                 diag["suppressed_duplicate"] = True
                 return replace(d, jump=False, reason="fsm_guard_suppressed_reservation")
 
-            # Reject reservation if live observation is visible and contradicts deadline by > 100ms
-            if (
-                diag.get("used_current_observation")
-                and d.observation_quality == "visible"
-                and diag.get("family_mass", 0.0) >= 0.80
-            ):
+            # Reject reservation if observation contradicts deadline regardless of used_current_observation
+            if ec is not None and fmass >= 0.70:
                 base_lead = self.config["floor_lead_ms" if family == "floor" else "arc_lead_ms"]
-                lead_ms = speed_lead_ms(base_lead, d.frequency_hz or 0.0, family, self.config)
-                ec = diag.get("event_center_ms")
-                if ec is not None and (ec > lead_ms + 95.0 or abs(ec - lead_ms) > 110.0):
+                lead_ms = speed_lead_ms(base_lead, d.frequency_hz or 0.0, family, self.config) + (
+                    half_b_boost if family == "floor" else 0.0
+                )
+                min_ok = self.floor_late_rescue_min_ms if family == "floor" else self.late_rescue_min_ms
+                if ec > lead_ms + 50.0 or ec < min_ok:
+                    if family == "floor":
+                        self.floor_pending = None
+                        self.floor_evidence.clear()
+                    else:
+                        self.arc_pending = None
+                        self.arc_evidence.clear()
                     self.suppressed_duplicates += 1
                     diag["suppressed_duplicate"] = True
                     return replace(d, jump=False, reason="stale_reservation_rejected")
@@ -158,16 +237,35 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             and self.armed
             and self.last_reliable_ns is not None
             and 0 <= (now - self.last_reliable_ns) <= self.max_occlusion_carry_ns
-            and diag.get("family_mass", 0.0) >= 0.85
+            and fmass >= 0.85
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
             and family in ("floor", "arc")
         ):
             base_lead = self.config["floor_lead_ms" if family == "floor" else "arc_lead_ms"]
             lead_ms = speed_lead_ms(base_lead, float(self.frequency[self.mode]), family, self.config)
-            ec = diag.get("event_center_ms", 9999.0)
-            if 40.0 <= ec <= lead_ms:
+            ec_val = 9999.0 if ec is None else ec
+            if 40.0 <= ec_val <= lead_ms:
                 diag["v01_occlusion_carry"] = True
                 return replace(d, jump=True, reason="v01_occlusion_carry")
+
+        # 3b) HALF_B slow-floor lead boost for asymmetric rope sweep
+        if (
+            not d.jump
+            and d.reason == "repair_window_not_supported"
+            and fsm_state == "READY_GROUNDED"
+            and self.armed
+            and family == "floor"
+            and half_b_boost > 0.0
+            and diag.get("used_current_observation")
+            and d.observation_quality == "visible"
+            and fmass >= 0.85
+            and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
+        ):
+            base_lead = float(self.config["floor_lead_ms"])
+            awm = diag.get("action_window_mass", 0.0)
+            if ec is not None and base_lead < ec <= base_lead + half_b_boost and awm >= 0.60:
+                diag["v01_floor_half_b_lead"] = True
+                return replace(d, jump=True, reason="v01_floor_half_b_lead")
 
         # 4) Emergency late-window rescue when grounded & armed with high confidence
         if (
@@ -177,13 +275,13 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             and self.armed
             and diag.get("used_current_observation")
             and d.observation_quality == "visible"
-            and diag.get("family_mass", 0.0) >= 0.78
+            and fmass >= 0.78
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
             and family in ("floor", "arc")
         ):
-            ec = diag.get("event_center_ms")
             lower_ms = diag.get("trigger_lower_ms", 40.0)
-            if ec is not None and self.late_rescue_min_ms <= ec < lower_ms:
+            min_rescue_ms = self.floor_late_rescue_min_ms if family == "floor" else self.late_rescue_min_ms
+            if ec is not None and min_rescue_ms <= ec < lower_ms:
                 diag["v01_late_rescue"] = True
                 return replace(d, jump=True, reason="v01_late_rescue")
 

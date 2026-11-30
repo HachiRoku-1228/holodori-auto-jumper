@@ -103,3 +103,174 @@ def test_build_policy_env_selection(monkeypatch):
     assert type(jrb._build_policy(0.5)) is ArcCarryPolicy
     monkeypatch.setenv("JUMPROPE_POLICY", "v02")
     assert type(jrb._build_policy(0.5)) is V02KalmanPolicy
+
+
+def test_marker_outlier_rejected_without_ground_wipe():
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    stamp = _warm_ground(p)
+    ground_before = p.actor.ground
+    assert ground_before is not None
+
+    tpl = p.templates[0]
+    # Single-frame upward teleport (my=58 -> y~0.11 vs ground ~0.39, diff > 0.16)
+    d1 = p.observe(_obs(tpl[12], marker=(490.0, 48.0, 510.0, 68.0)), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert p.actor.ground == ground_before
+    assert d1.player_state != "locating_ground"
+    assert p.last_diagnostic["marker_outlier_rejected"] is True
+    stamp += 17_000_000
+
+    # 2nd frame X-jump outside marker_x_jump (490 -> 580, dx=0.094 > 0.02135)
+    d2 = p.observe(_obs(tpl[13], marker=(580.0, 200.0, 600.0, 220.0)), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert p.actor.ground == ground_before
+    assert d2.player_state != "locating_ground"
+    assert p.last_diagnostic["marker_outlier_rejected"] is True
+    stamp += 17_000_000
+
+    # Normal frame resets outlier streak
+    d_ok = p.observe(_obs(tpl[14], marker=(490.0, 200.0, 510.0, 220.0)), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert p.actor.ground == ground_before
+    assert p.last_diagnostic["marker_outlier_rejected"] is False
+    stamp += 17_000_000
+
+    # Sustained 4+ frames displaced X (x=0.80 outside main_x_range) must still reset ground
+    for k in range(4):
+        d_disp = p.observe(_obs(tpl[(15 + k) % len(tpl)], marker=(760.0, 200.0, 780.0, 220.0)), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+    assert p.actor.ground is None
+    assert d_disp.player_state == "displaced"
+
+
+def test_stale_reservation_cleared_and_blocked_even_on_unobserved_frame():
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    stamp = _warm_ground(p)
+    floor_idx = p.names.index("floor")
+    floor_tpl = p.templates[floor_idx]
+    for k in range(8):
+        p.observe(_obs(floor_tpl[k % 4]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+
+    # Floor reservation far from live ec (~600ms vs 269ms) -> proactively cleared AND/OR rejected
+    p.floor_pending = {"id": 1, "event_ns": stamp + int(cfg["floor_lead_ms"] * 1e6), "deadline_ns": stamp - 5_000_000}
+    p.floor_good = stamp
+    p.floor_consumed_until = 0
+    p.armed = True
+    # Use unobserved frame (features=None) where ec stays ~550ms while rope is occluded
+    d_floor = p.observe(_obs(None), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert d_floor.jump is False
+    assert p.floor_pending is None
+
+    # Arc stale reservation on unobserved frame
+    arc_idx = p.names.index("arc")
+    arc_tpl = p.templates[arc_idx]
+    p.reset()
+    stamp = _warm_ground(p, start_ns=stamp + 1_000_000_000)
+    for k in range(6):
+        p.observe(_obs(arc_tpl[k % 4]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+    p.arc_pending = {"id": 2, "event_ns": stamp + int(cfg["arc_lead_ms"] * 1e6), "deadline_ns": stamp - 5_000_000}
+    p.arc_good = stamp
+    p.arc_consumed_until = 0
+    p.armed = True
+    d_arc = p.observe(_obs(None), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert d_arc.jump is False
+    assert p.arc_pending is None
+
+
+def test_half_b_slow_floor_boost_only_targets_slow_half_b(monkeypatch):
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    assert abs(p._half_b_floor_boost_ms("floor", 0.60, 0.55) - 42.0) < 1e-6
+    assert p._half_b_floor_boost_ms("floor", 0.10, 0.55) == 0.0
+    assert p._half_b_floor_boost_ms("floor", 0.60, 0.75) == 0.0
+    assert p._half_b_floor_boost_ms("arc", 0.60, 0.55) == 0.0
+
+    # Test Step 3b trigger when grounded & armed with ec=300ms (< 268.95+42) and awm>=0.60
+    stamp = _warm_ground(p)
+    floor_idx = p.names.index("floor")
+    floor_tpl = p.templates[floor_idx]
+    for k in range(4):
+        p.observe(_obs(floor_tpl[70 + k]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+
+    from controller.decision import BoxDecision
+    from controller.policy import ArcCarryPolicy
+
+    def fake_super_observe(self, frame, s, shape, *, now_ns=None):
+        self.last_diagnostic = {
+            "family": "floor",
+            "family_mass": 0.99,
+            "event_center_ms": 300.0,
+            "action_window_mass": 0.72,
+            "motion_range": 0.05,
+            "motion_minimum": 0.0035,
+            "used_current_observation": True,
+        }
+        return BoxDecision(
+            False,
+            "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            phase=0.60,
+            frequency_hz=0.55,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(ArcCarryPolicy, "observe", fake_super_observe)
+    p.actor.player_state = "grounded"
+    p.armed = True
+    p.recovery_until = 0
+    d = p.observe(_obs(floor_tpl[76]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert d.jump is True
+    assert d.reason == "v01_floor_half_b_lead"
+
+
+def test_floor_late_rescue_blocks_hopeless_sub_110ms_keeps_arc(monkeypatch):
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    stamp = _warm_ground(p)
+    p.actor.player_state = "grounded"
+    p.armed = True
+    p.recovery_until = 0
+
+    from controller.decision import BoxDecision
+    from controller.policy import ArcCarryPolicy
+
+    cases = []
+
+    def fake_obs(fam, ec, lower):
+        def _fn(self, frame, s, shape, *, now_ns=None):
+            self.last_diagnostic = {
+                "family": fam,
+                "family_mass": 0.99,
+                "event_center_ms": ec,
+                "trigger_lower_ms": lower,
+                "motion_range": 0.05,
+                "motion_minimum": 0.0035,
+                "used_current_observation": True,
+            }
+            return BoxDecision(
+                False,
+                "repair_window_not_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                phase=0.60,
+                frequency_hz=0.65 if fam == "floor" else 1.1,
+                observation_quality="visible",
+            )
+        return _fn
+
+    monkeypatch.setattr(ArcCarryPolicy, "observe", fake_obs("floor", 47.6, 208.9))
+    d1 = p.observe(_obs([0.5, 0.5, 0.2, 0.8]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert d1.jump is False
+
+    monkeypatch.setattr(ArcCarryPolicy, "observe", fake_obs("floor", 150.0, 208.9))
+    d2 = p.observe(_obs([0.5, 0.5, 0.2, 0.8]), stamp + 20_000_000, (540, 960), now_ns=stamp + 25_000_000)
+    assert d2.jump is True and d2.reason == "v01_late_rescue"
+
+    monkeypatch.setattr(ArcCarryPolicy, "observe", fake_obs("arc", 45.0, 108.9))
+    d3 = p.observe(_obs([0.5, 0.5, 0.2, 0.8]), stamp + 40_000_000, (540, 960), now_ns=stamp + 45_000_000)
+    assert d3.jump is True and d3.reason == "v01_late_rescue"

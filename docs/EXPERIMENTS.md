@@ -5,8 +5,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **H0 (V0.0)** | Multi-adapter DXGI probe + `MssCapture` fallback | `vision.py`, `window_control.py`, `jump_rope_bot.py` | Probing `(device_idx, output_idx)` + seamless `mss` fallback eliminates `COMError(-2005270524)` crash. | **ACCEPTED** (20/20 capture tests pass) |
 | **H1 (V0.1-FSM)** | Explicit FSM + `self.armed` & live-contradiction guard on reservations | `controller/fsm_policy.py` (`enable_dropout_carry=False, enable_late_rescue=False`) | Eliminates stale `floor_reservation_due` (`410–768ms` early) and unarmed duplicate triggers without altering valid jump timing. | **ACCEPTED** (`0` anomalies across all 4 traces, `d_p50=0.0ms`) |
-| **H2 (V0.1-Full)** | H1 + `<=80ms` marker carry + `<=180ms` rope occlusion carry + late-window rescue (`>=35ms`) | `controller/fsm_policy.py` (`OptimizedJumpPolicy`, default) | Recovers marker-flicker wipeouts (`roboco@71.5s`), mode-switch ambiguity (`kanade@173.7s`), and late-window refusals (`diag_04@205.2s`). | **ACCEPTED — Default** (6/9 failures rescued/fixed, `0` anomalies) |
-| **H3 (V0.2-Exp)** | H2 + `AlphaBetaPhaseTracker` (up to `220ms` bridge) + speed-adaptive `hold_ms` (`14–25ms`) | `controller/kalman_phase.py`, `input_pulse.py`, `controller/decision.py` | Smooths frequency tracking across GOD-tier occlusion and trims high-speed airtime. | **OFFLINE PASS (Experimental)** (`JUMPROPE_POLICY=v02`) |
+| **H2 (V0.1-Full)** | H1 + `<=80ms` marker carry + `<=180ms` rope occlusion carry + late-window rescue (`>=35ms`) | `controller/fsm_policy.py` (`OptimizedJumpPolicy`, default) | Recovers marker-flicker wipeouts (`roboco@71.5s`), mode-switch ambiguity (`kanade@173.7s`), and late-window refusals (`diag_04@205.2s`). | **ACCEPTED — Superseded by V0.1.1** (Phase B live: Kanade `145–409`, Best `428`; Roboco `166–~356`) |
+| **H2.1 (V0.1.1)** | H2 + 1–3f marker outlier rejection (`RC-3`), `HALF_B` slow-floor boost (`0–42ms`) & `110ms` floor rescue min (`RC-1`), proactive stale-res clear (`RC-2`) | `controller/fsm_policy.py` | Eliminates stale reservations (`71+3 -> 0`), false ground wipes (`12 -> 4`), and shifts asymmetric slow `HALF_B` floor jumps `33–55ms` earlier without early anomalies. | **ACCEPTED — Default** (13-round A/B: `0` anom, `min_match=96.3%`) |
+| **H3 (V0.2-Exp)** | H2.1 + `AlphaBetaPhaseTracker` (up to `220ms` bridge) + speed-adaptive `hold_ms` (`14–25ms`) | `controller/kalman_phase.py`, `input_pulse.py`, `controller/decision.py` | Smooths frequency tracking across GOD-tier occlusion and trims high-speed airtime (`RC-4`). | **OFFLINE PASS (Experimental)** (`JUMPROPE_POLICY=v02`) |
 
 ## 2. Offline A/B Replay Summary (`tools/replay_ab.py` across 4 `diagnostics.json` traces)
 | Trace | Policy | Rec Taps | Pol Taps | Match (%) | Anomalies | `delta_p50` | `ctrl_cpu_p95` | Key Failure-Window Effect |
@@ -24,3 +25,12 @@
 | `diag_06_pekora_139` | `baseline` | 299 | 300 | 100.0% | **2** | 0.0ms | 1.458ms | 2 early `floor_res` (`720.6ms`, `768.6ms`) |
 | `diag_06_pekora_139` | `v01` (default) | 299 | 303 | 99.0% | **0** | 0.0ms | 1.107ms | 0 anomalies across 299-tap stress trace |
 | `diag_06_pekora_139` | `v02` (exp) | 299 | 303 | 99.0% | **0** | 0.0ms | 3.088ms | 0 anomalies across 299-tap stress trace |
+
+## 3. Multi-Round Offline A/B Replay (`baseline` vs `v01` V0.1.1 vs `v02`, 13 Valid Rounds across Baseline + Phase B)
+Run via `tools/replay_ab.py --policies baseline v01 v02 --workers 8`:
+
+| Policy | Valid Rounds | `early_floor_res` (>330ms) | `early_arc_res` (>230ms) | `dt < 350ms` | `ground_wipes` | Min Match (%) | Key Failure-Window Shifts (V0.1.1 vs Live V0.1 / Baseline) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `baseline` | 13 | 71 | 3 | 0 | 12 | 94.3% | Stale reservations (`330–769ms`) + misses `@71.5s`, `@320.7s`, `@374.0s` |
+| **`v01` (V0.1.1 default)** | 13 | **0** | **0** | **0** | **4** | **96.3%** | Shifts 5 slow `HALF_B` floor fails `18–36ms` earlier (`ec=284–310ms`), blocks all 6 stale/hopeless `<110ms` taps, **rescues** `diag_10#R2@320.75s` (`my=58.2` outlier rejected!) |
+| `v02` (experimental) | 13 | **0** | **0** | **0** | **4** | **96.3%** | Same rescues + adaptive `hold_ms` (`14–25ms`) for live `RC-4` airtime reduction |

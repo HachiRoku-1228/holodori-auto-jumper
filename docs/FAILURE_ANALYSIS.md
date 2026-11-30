@@ -33,3 +33,13 @@
 | **Short-tap Low Jump** | `59.0 – 64.0 px` | `0.109 – 0.119` | `383.3 – 400.0 ms` | `23 – 24 frames` |
 | **Long-hold High Jump** | `100.5 – 101.0 px` | `0.186 – 0.187` | `516.7 – 566.7 ms` | `31 – 34 frames` |
 | **Delta (High - Low)** | `+37 to +41 px (+60%)` | `+0.070` | `+133 to +167 ms` | `+8 to +10 frames` |
+
+## 5. Phase B V0.1 24-Failure Pareto Analysis (Variance 145–409 Root Causes)
+Across 10 uninterrupted Phase B V0.1 live rounds (Kanade n=6: `145–409`, Best HUD `428`; Roboco n=4: `166–~356`), 24 failure events (`heart_loss` / `round_end`) decompose 100% into 4 deterministic root causes:
+
+| ID | Share | Root Cause | Exact Telemetry Evidence | Resolution |
+| :--- | :---: | :--- | :--- | :--- |
+| **RC-1** | **6/24 (25.0%)** | **`HALF_B` (`phase >= 0.5`) front-to-back floor asymmetry + hopeless `<110ms` floor `late_rescue`** | **All 14/14** floor failures occurred in `HALF_B` (`0/270` in `HALF_A`): actual `wrap_ms=271.3ms` (`55ms` tighter than `HALF_A` `326.5ms`), `dec_rate=1.23–1.94` vs `1.06`. Also `3/34` floor `v01_late_rescue` (`ec=47.6–83.5ms`) failed (`31/34` OK). | **V0.1.1:** `_half_b_floor_boost_ms` (`0–42ms` when `phase in [0.45,0.78)` & `f < 0.72Hz`, `v01_floor_half_b_lead`) + `floor_late_rescue_min_ms=110.0` (keeps `arc=35ms`). |
+| **RC-2** | **6/24 (25.0%)** | **Stale reservation leak (`floor_reservation_due` / `arc_reservation_due`)** | `diag_08` (`ec=360.1ms`, `306.9ms`), `diag_09` (`ec=359.2ms`), `diag_10` (`ec=522.5ms`): `+95ms` tolerance too loose, `floor_pending`/`arc_pending` not cleared on rejection, and `.M.` (`unobserved`) frames bypassed guard. | **V0.1.1:** Proactive per-frame clearing when `abs(ec - res_ev_ms) > 65ms/60ms` + hard gate (`ec > lead_ms+50` or `ec < min_ok`) regardless of `used_current_observation`. |
+| **RC-3** | **3/24 (12.5%)** | **Single-frame false marker outlier ground wipe** | 9 `grounded -> locating_ground` transitions (`diag_10#R2@-413ms`: `my=197.3 -> 58.2 -> 196.4`), locking player unready for `~190ms` across rope passage. | **V0.1.1:** `DropoutTolerantPlayer` rejects 1–3 frame X/Y teleports (`(ground - y) > 0.16` or X jump) via `<=80ms` carry without wiping `self.ground`. |
+| **RC-4** | **9/24 (37.5%)** | **High-speed `arc`/`arc_alternate` (`1.4–1.67 Hz`) + `~500ms` jump+landing cycle & GOD-tier occlusion** | Fixed `25ms` hold (`~400ms` airtime + `~100ms` settle) still `awaiting_action`/`airborne` when next `1.4–1.67Hz` passage enters `ec=82–175ms`; 9–15f GOD-tier `rope_miss`. | **Next (V0.2 / V0.3):** Speed-adaptive `hold_ms` (`14–25ms` via `JUMPROPE_POLICY=v02`) + Kalman phase bridge. |

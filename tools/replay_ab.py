@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -77,15 +79,38 @@ def _to_obs(entry: dict) -> Observation:
     )
 
 
-def replay_trace(diag_path: Path, policy_name: str) -> dict:
+def _round_events(diag_path: Path) -> list[dict]:
+    """Split a diagnostics.json into valid rounds with >=20 recorded clicks and >=500 observations."""
     data = json.loads(diag_path.read_text(encoding="utf-8"))
     events = data["events"]
-    obs_round = [e for e in events if e.get("type") == "observation" and e.get("phase") == "round"]
-    round_diag = next((e for e in events if e.get("type") == "round_diagnostics"), {})
-    failure_events = round_diag.get("failure_events", [])
-    loss_obs_ids = {f["observation"] for f in failure_events if f["reason"] == "heart_loss"}
+    has_round_field = any(e.get("round") is not None for e in events if e.get("type") == "observation")
+    if not has_round_field:
+        obs_round = [e for e in events if e.get("type") == "observation" and e.get("phase") == "round"]
+        round_diag = next((e for e in events if e.get("type") == "round_diagnostics"), {})
+        return [{"round_id": 1, "obs": obs_round, "failures": round_diag.get("failure_events", [])}]
 
-    # Recorded baseline clicked timestamps
+    by_r: dict[int, dict] = {}
+    for e in events:
+        r = e.get("round")
+        if r is None:
+            continue
+        rec = by_r.setdefault(int(r), {"obs": [], "failures": []})
+        if e.get("type") == "observation" and e.get("phase") == "round":
+            rec["obs"].append(e)
+        elif e.get("type") == "round_diagnostics":
+            rec["failures"] = e.get("failure_events", [])
+
+    valid = []
+    for r in sorted(by_r):
+        obs = by_r[r]["obs"]
+        clicks = sum(1 for o in obs if o.get("clicked"))
+        if len(obs) >= 500 and clicks >= 20:
+            valid.append({"round_id": r, "obs": obs, "failures": by_r[r]["failures"]})
+    return valid
+
+
+def replay_round(trace_name: str, obs_round: list[dict], failure_events: list[dict], policy_name: str) -> dict:
+    # Recorded baseline/live clicked timestamps
     rec_clicks = [e for e in obs_round if e.get("clicked")]
     rec_click_ns = [e["capture_ns"] for e in rec_clicks]
 
@@ -93,9 +118,12 @@ def replay_trace(diag_path: Path, policy_name: str) -> dict:
     shape = (540, 960)
     prev_stamp = None
     last_hearts = None
+    prev_player_state = None
     policy_clicks = []
     ctrl_ms = []
     anomalies = []
+    reason_counts: dict[str, int] = {}
+    ground_wipe_outliers = 0
     prev_jump_ns = None
 
     for e in obs_round:
@@ -119,17 +147,25 @@ def replay_trace(diag_path: Path, policy_name: str) -> dict:
         t1 = time.perf_counter_ns()
         ctrl_ms.append((t1 - t0) / 1e6)
 
+        if prev_player_state == "grounded" and dec.player_state == "locating_ground":
+            ground_wipe_outliers += 1
+        prev_player_state = dec.player_state
+
         if dec.jump:
             down_ns = now_ns + 1_500_000
             dt_prev_ms = None if prev_jump_ns is None else (down_ns - prev_jump_ns) / 1e6
+            ec_ms = (policy.last_diagnostic or {}).get("event_center_ms")
             if dt_prev_ms is not None and dt_prev_ms < 350.0:
                 anomalies.append({"t": e["t"], "kind": "dt_under_350ms", "dt_ms": round(dt_prev_ms, 1), "reason": dec.reason})
             if not dec.ready:
                 anomalies.append({"t": e["t"], "kind": "not_ready", "reason": dec.reason})
-            if dec.reason == "floor_reservation_due" and (policy.last_diagnostic or {}).get("event_center_ms", 0) > 400:
-                anomalies.append({"t": e["t"], "kind": "early_floor_res", "ec_ms": policy.last_diagnostic.get("event_center_ms")})
+            if dec.reason == "floor_reservation_due" and ec_ms is not None and ec_ms > 330.0:
+                anomalies.append({"t": e["t"], "kind": "early_floor_res", "ec_ms": round(ec_ms, 1)})
+            if dec.reason == "arc_reservation_due" and ec_ms is not None and ec_ms > 230.0:
+                anomalies.append({"t": e["t"], "kind": "early_arc_res", "ec_ms": round(ec_ms, 1)})
             policy.commit_jump(down_ns)
             prev_jump_ns = down_ns
+            reason_counts[dec.reason] = reason_counts.get(dec.reason, 0) + 1
             policy_clicks.append(
                 {
                     "fid": e["frame_id"],
@@ -138,7 +174,7 @@ def replay_trace(diag_path: Path, policy_name: str) -> dict:
                     "capture_ns": stamp,
                     "reason": dec.reason,
                     "family": (policy.last_diagnostic or {}).get("family"),
-                    "ec_ms": (policy.last_diagnostic or {}).get("event_center_ms"),
+                    "ec_ms": ec_ms,
                     "hold_ms": getattr(dec, "hold_ms", 25.0),
                 }
             )
@@ -176,7 +212,7 @@ def replay_trace(diag_path: Path, policy_name: str) -> dict:
         )
 
     return {
-        "trace": diag_path.parent.name,
+        "trace": trace_name,
         "policy": policy_name,
         "recorded_taps": len(rec_clicks),
         "policy_taps": len(policy_clicks),
@@ -184,6 +220,14 @@ def replay_trace(diag_path: Path, policy_name: str) -> dict:
         "match_pct": round(100.0 * len(matched_deltas_ms) / max(1, len(rec_clicks)), 2),
         "delta_ms": pct(matched_deltas_ms),
         "anomalies": len(anomalies),
+        "anomaly_counts": {
+            "early_floor_res": sum(1 for a in anomalies if a["kind"] == "early_floor_res"),
+            "early_arc_res": sum(1 for a in anomalies if a["kind"] == "early_arc_res"),
+            "dt_under_350ms": sum(1 for a in anomalies if a["kind"] == "dt_under_350ms"),
+            "not_ready": sum(1 for a in anomalies if a["kind"] == "not_ready"),
+        },
+        "ground_wipe_outliers": ground_wipe_outliers,
+        "reason_counts": reason_counts,
         "anomaly_details": anomalies[:10],
         "ctrl_cpu_ms": pct(ctrl_ms),
         "hold_ms_stats": pct([c["hold_ms"] for c in policy_clicks]),
@@ -191,28 +235,74 @@ def replay_trace(diag_path: Path, policy_name: str) -> dict:
     }
 
 
+def _worker_replay(task: tuple[Path, int, str, str]) -> dict:
+    df, round_id, trace_name, pol = task
+    rounds = _round_events(df)
+    rinfo = next(r for r in rounds if r["round_id"] == round_id)
+    return replay_round(trace_name, rinfo["obs"], rinfo["failures"], pol)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--policies", nargs="+", default=["baseline"])
+    parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 4))
     parser.add_argument("--out", type=Path, default=ROOT / "analysis_out" / "replay_ab.json")
     args = parser.parse_args()
 
-    diag_files = sorted(p / "diagnostics.json" for p in VIDEOS_DIR.iterdir() if p.is_dir() and (p / "diagnostics.json").is_file())
-    all_res = []
+    diag_files = sorted(
+        p for p in VIDEOS_DIR.rglob("diagnostics.json")
+        if "20261130-222306" not in str(p)
+    )
+    tasks: list[tuple[Path, int, str, str]] = []
     for df in diag_files:
-        for pol in args.policies:
-            res = replay_trace(df, pol)
-            all_res.append(res)
-            print(
-                f"[{res['trace']:18s} | {pol:12s}] rec={res['recorded_taps']:3d} pol={res['policy_taps']:3d} "
-                f"match={res['matched_taps']:3d}({res['match_pct']:5.1f}%) anom={res['anomalies']} "
-                f"d_p50={res['delta_ms']['p50']}ms cpu_p95={res['ctrl_cpu_ms']['p95']}ms"
-            )
-            for fw in res["failure_windows"]:
-                if fw["rec_jumps"] != [(t, d) for t, d, _ in fw["pol_jumps"]]:
-                    print(f"    FW {fw['reason']}@{fw['t']}s: rec={fw['rec_jumps']} -> pol={fw['pol_jumps']}")
-            if res["anomaly_details"]:
-                print(f"    anomalies: {res['anomaly_details'][:5]}")
+        rel_dir = df.parent.relative_to(VIDEOS_DIR)
+        trace_prefix = str(rel_dir).replace("\\", "/")
+        rounds = _round_events(df)
+        multi = len(rounds) > 1 or "/" in trace_prefix
+        for rinfo in rounds:
+            trace_name = f"{trace_prefix}#R{rinfo['round_id']}" if multi else trace_prefix
+            for pol in args.policies:
+                tasks.append((df, rinfo["round_id"], trace_name, pol))
+
+    if args.workers > 1 and len(tasks) > 1:
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            all_res = list(pool.map(_worker_replay, tasks))
+    else:
+        all_res = [_worker_replay(t) for t in tasks]
+
+    agg: dict[str, dict] = {}
+    for res in all_res:
+        trace_name = res["trace"]
+        pol = res["policy"]
+        ac = res["anomaly_counts"]
+        st = agg.setdefault(pol, {"rounds": 0, "early_floor": 0, "early_arc": 0, "dt_lt350": 0, "wipes": 0, "matches": [], "cpu95": []})
+        st["rounds"] += 1
+        st["early_floor"] += ac["early_floor_res"]
+        st["early_arc"] += ac["early_arc_res"]
+        st["dt_lt350"] += ac["dt_under_350ms"]
+        st["wipes"] += res["ground_wipe_outliers"]
+        st["matches"].append(res["match_pct"])
+        if res["ctrl_cpu_ms"]["p95"] is not None:
+            st["cpu95"].append(res["ctrl_cpu_ms"]["p95"])
+        print(
+            f"[{trace_name:42s} | {pol:8s}] rec={res['recorded_taps']:3d} pol={res['policy_taps']:3d} "
+            f"match={res['match_pct']:5.1f}% anom={res['anomalies']} wipe={res['ground_wipe_outliers']} "
+            f"d_p50={res['delta_ms']['p50']}ms cpu95={res['ctrl_cpu_ms']['p95']}ms"
+        )
+        for fw in res["failure_windows"]:
+            if fw["rec_jumps"] != [(t, d) for t, d, _ in fw["pol_jumps"]]:
+                print(f"    FW {fw['reason']}@{fw['t']}s: rec={fw['rec_jumps']} -> pol={fw['pol_jumps']}")
+        if res["anomaly_details"]:
+            print(f"    anomalies: {res['anomaly_details'][:4]}")
+
+    print("\n=== AGGREGATE SUMMARY ===")
+    for pol, st in agg.items():
+        min_m = min(st["matches"]) if st["matches"] else 0.0
+        max_cpu = max(st["cpu95"]) if st["cpu95"] else 0.0
+        print(
+            f"  {pol:10s} | rounds={st['rounds']:2d} | early_floor={st['early_floor']:2d} | early_arc={st['early_arc']:2d} "
+            f"| dt<350={st['dt_lt350']:2d} | ground_wipes={st['wipes']:2d} | min_match={min_m:.1f}% | max_cpu95={max_cpu:.2f}ms"
+        )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(all_res, ensure_ascii=False, indent=2), encoding="utf-8")
 

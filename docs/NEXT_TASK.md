@@ -1,10 +1,8 @@
 # NEXT_TASK.md — Cross-Session Handoff
 
-## Immediate Next Step (Phase B: Live Validation of V0.0 + V0.1)
-1. User runs **5–10 live rounds** in *hololive Dreams* with **Otonose Kanade** (primary) and **3–5 rounds** with **Roboco-san** (control), using `tensorrt-fp16` backend (`main_ui.py`) and **Developer Mode ON**.
-2. Collect newly generated `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions\<timestamp>\` folders into `D:\Holodori_JumpingRope\Holodori-videos\`.
-3. Once user returns live diagnostic folders:
-   - Run `tools/analyze_diagnostics.py` on the new folders to compute V0.1 live score stats (`min/max/mean/median/std`, 300/500/750/900/999 hit rates, failure reasons, `P50/P95/P99` latency, and `extra_inputs`).
-   - Update `docs/BENCHMARK.md` and `docs/EXPERIMENTS.md`.
-   - If V0.1 clears `avg >= 300` and eliminates anomalous extra inputs, activate/test **V0.2** (`$env:JUMPROPE_POLICY = 'v02'`) for Kalman phase prediction + dynamic `hold_ms` (`14–25 ms`).
-   - If GOD-tier (`150+`) rope dropouts exceed `180–220 ms` (like the `344.9 ms` 18-frame streak in `diag_05_kanade_288`), plan **V0.3** phase-locked coasting + training/contrast augmentation for `rope.pt` / detector confidence.
+## Immediate Next Step (Phase B.2: Live Validation of V0.1.1 + Optional V0.2 A/B)
+1. User runs **5 live rounds** in *hololive Dreams* with **Otonose Kanade** and **3 live rounds** with **Roboco-san** on **V0.1.1 (default `v01`)** using `tensorrt-fp16` and **Developer Mode ON** (`diagnostics.json` folders only; no MP4 recording needed).
+2. *(Optional follow-up after V0.1.1)* Run **3–5 rounds** with Kanade using `$env:JUMPROPE_POLICY='v02'` to evaluate speed-adaptive `hold_ms` (`14–25 ms`) + Kalman phase bridge against `RC-4` (`1.4–1.67 Hz` high-speed arc cycle bottlenecks).
+3. Collect new `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions\<timestamp>\` folders into `D:\Holodori_JumpingRope\Holodori-videos\` and run recursive forensics to verify:
+   - Elimination of `RC-1` (`HALF_B` slow-floor hits), `RC-2` (`floor_reservation_due`/`arc_reservation_due` stale misfires), and `RC-3` (`my` outlier `locating_ground` resets).
+   - Variance compression and live mean `>= 300` (V0.1 acceptance) / `>= 500` with `v02` (V0.2 acceptance).
