@@ -4,9 +4,15 @@ import ctypes
 import logging
 import os
 import queue
+import sys
 import threading
 import webbrowser
 from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 import tkinter as tk
 from tkinter import font, messagebox, ttk
 import win32api
