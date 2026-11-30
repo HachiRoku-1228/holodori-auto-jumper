@@ -24,7 +24,7 @@ def jpeg_bytes(frame):
 
 
 class RoundDiagnostics:
-    def __init__(self, path, _first_frame, *, fps=60, defer_resize=False, session=None, round_index=1):
+    def __init__(self, path, _first_frame, *, fps=60, defer_resize=False, session=None, round_index=1, ring_buffer=False):
         self.directory = Path(path).with_suffix('')
         self.directory.mkdir(parents=True, exist_ok=False)
         self.screens = self.directory / 'screenshots'
@@ -37,6 +37,10 @@ class RoundDiagnostics:
         self.session = session or SessionDiagnostics(self.directory, {'app_version':'1.3.3'})
         self.round_index = round_index
         self.archive = self.session.archive
+        self.ring = None
+        if ring_buffer:
+            from ring_diagnostics import RingBufferRecorder
+            self.ring = RingBufferRecorder()
         self.frames = 0
         self.last_t = 0.
         self.last_shot = -10.
@@ -104,6 +108,11 @@ class RoundDiagnostics:
             for key, value in entry.get('model_timings_ms', {}).items():
                 if isinstance(value, (float, int)):
                     self._samples['model_'+key].append(value)
+        if self.ring is not None:
+            self.ring.record(None, entry)
+            if entry.get('diagnostic_loss') or entry.get('phase') == 'result':
+                self.session.event('observation', trace=True, round=self.round_index, **entry)
+            return
         self.session.event('observation', trace=True, round=self.round_index, **entry)
 
     def add(self, frame, elapsed, *, telemetry=None, **values):
@@ -298,6 +307,8 @@ class RoundDiagnostics:
             self.performance['findings'].append('frequent_rope_detection_missing')
         if self._counts['game_observations'] and self._counts['marker_detected'] < self._counts['game_observations']*.8:
             self.performance['findings'].append('frequent_player_marker_missing')
+        if self.ring is not None and (self.ring.flushed_windows or self.ring.anomalies):
+            self.ring.flush_to_directory(self.directory / 'ring')
         self.result = result
         self._write_manifest()
 
@@ -306,6 +317,7 @@ class RoundDiagnostics:
                     'video': None, 'result': self.result, 'recording': self.performance,
                     'screenshots':self.saved_shots,'failure_window':self.saved_context,
                     'failure_events':self.context_events,
+                    'ring_summary': self.ring.summary() if self.ring is not None else None,
                     'screenshot_policy':'last 20 raw/rope event pairs + up to 80 frames around loss/end (-0.75s,+0.25s); subject to session image budget',
                     'evidence_limits':'HUD heart loss is diagnostic feedback, not a precise collision timestamp. No video.',
                     'archive_limit_bytes': ISSUE_LIMIT}
