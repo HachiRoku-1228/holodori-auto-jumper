@@ -203,12 +203,12 @@ def test_stale_reservation_cleared_and_blocked_even_on_unobserved_frame():
 def test_half_b_slow_floor_boost_only_targets_slow_half_b(monkeypatch):
     cfg = control_config(0.5)
     p = OptimizedJumpPolicy("jump-rope", cfg)
-    assert abs(p._half_b_floor_boost_ms("floor", 0.60, 0.55) - 42.0) < 1e-6
+    assert abs(p._half_b_floor_boost_ms("floor", 0.60, 0.55) - 85.0) < 1e-6
     assert p._half_b_floor_boost_ms("floor", 0.10, 0.55) == 0.0
     assert p._half_b_floor_boost_ms("floor", 0.60, 0.75) == 0.0
     assert p._half_b_floor_boost_ms("arc", 0.60, 0.55) == 0.0
 
-    # Test Step 3b trigger when grounded & armed with ec=300ms (< 268.95+42) and awm>=0.60
+    # Test Step 3b trigger when grounded & armed with ec=330ms (< 268.95+85) and support_width<=280
     stamp = _warm_ground(p)
     floor_idx = p.names.index("floor")
     floor_tpl = p.templates[floor_idx]
@@ -223,8 +223,7 @@ def test_half_b_slow_floor_boost_only_targets_slow_half_b(monkeypatch):
         self.last_diagnostic = {
             "family": "floor",
             "family_mass": 0.99,
-            "event_center_ms": 300.0,
-            "action_window_mass": 0.72,
+            "event_center_ms": 330.0,
             "motion_range": 0.05,
             "motion_minimum": 0.0035,
             "used_current_observation": True,
@@ -237,6 +236,7 @@ def test_half_b_slow_floor_boost_only_targets_slow_half_b(monkeypatch):
             ready=True,
             phase=0.60,
             frequency_hz=0.55,
+            support_width_ms=150.0,
             observation_quality="visible",
         )
 

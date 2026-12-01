@@ -2,7 +2,16 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.2.1 (New Default Policy — Offline 21-Round Verified)
+### V0.2.2 (Default Policy — Offline 31-Round Verified)
+- Calibrated `_half_b_floor_boost_ms` in `components/jump_rope/controller/fsm_policy.py` to `0–85 ms` (`f <= 0.56 -> 85 ms`) matching actual `HALF_B` collision phase (`~0.66` vs template `0.75`), replaced misaligned `awm>=0.60` with `support_width_ms<=280.0` + `family_mass>=0.90`, and capped `floor_reservation_due` contradiction upper bound at `min(lead_ms + 50, 330 ms)`.
+- Updated `V02KalmanPolicy` in `components/jump_rope/controller/kalman_phase.py`:
+  - Added 5-frame causal `_instantaneous_freq_hz` (`_phase_ring`) and `v02_arc_braking_hold` to delay `repair_window_supported` 1–2 frames during high-speed `arc` deceleration (`f >= 1.20 Hz`, `f_inst < 0.82 * f`, `ec > 125 ms`).
+  - Added `v02_kalman_half_b_accel` trigger when `268.95 < ec <= 385 ms` and `110 <= ktte <= 290 ms`.
+  - Tightened `v02_kalman_window_rescue` (`eff_freq = max(k_freq, d.frequency_hz)`, `ec >= 35 ms`, stricter margin on confident visible frames).
+  - Added Kalman deceleration guard rejecting `floor_reservation_due` when `k_tte_ms > floor_lead + boost + 50 ms`.
+- Added unit tests in `test_v01_policy.py` and `test_v02_kalman_pulse.py` (`295 passed, 2 skipped`; 31-round A/B replay `early_floor=0`, `early_arc=0`, `floor_tp: 446->11`, `min_match=92.4%`).
+
+### V0.2.1 (`b192b5e`)
 - Promoted `V02KalmanPolicy` (`v02`) to default policy in `components/jump_rope/jump_rope_bot.py` (`JUMPROPE_POLICY` defaults to `'v02'`; `'v01'` and `'baseline'` remain selectable).
 - Added causal `floor` anti-teleport gate (`floor_phase_gate_cycles=0.12`) in `components/jump_rope/controller/phase.py` and enabled in `OptimizedJumpPolicy` (`fsm_policy.py`), cutting `floor` half-cycle teleports by `-97.9%` (`283 -> 6` across 21 rounds).
 - Added `v02_kalman_window_rescue` in `components/jump_rope/controller/kalman_phase.py` to rescue partial-occlusion `arc` `awm`-collapse passages using smooth Kalman `ktte`.

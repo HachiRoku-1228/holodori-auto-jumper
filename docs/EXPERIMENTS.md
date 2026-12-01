@@ -8,7 +8,8 @@
 | **H2 (V0.1-Full)** | H1 + `<=80ms` marker carry + `<=180ms` rope occlusion carry + late-window rescue (`>=35ms`) | `controller/fsm_policy.py` (`OptimizedJumpPolicy`, default) | Recovers marker-flicker wipeouts (`roboco@71.5s`), mode-switch ambiguity (`kanade@173.7s`), and late-window refusals (`diag_04@205.2s`). | **ACCEPTED — Superseded by V0.1.1** (Phase B live: Kanade `145–409`, Best `428`; Roboco `166–~356`) |
 | **H2.1 (V0.1.1)** | H2 + 1–3f marker outlier rejection (`RC-3`), `HALF_B` slow-floor boost (`0–42ms`) & `110ms` floor rescue min (`RC-1`), proactive stale-res clear (`RC-2`) | `controller/fsm_policy.py` | Eliminates stale reservations (`71+3 -> 0`), false ground wipes (`12 -> 4`), and shifts asymmetric slow `HALF_B` floor jumps `33–55ms` earlier without early anomalies. | **ACCEPTED — Superseded by V0.2.1** (Phase B.2: Roboco **615**, `0` early_res) |
 | **H3 (V0.2-Exp)** | H2.1 + `AlphaBetaPhaseTracker` (up to `220ms` bridge) + speed-adaptive `hold_ms` (`14–25ms`) | `controller/kalman_phase.py`, `input_pulse.py`, `controller/decision.py` | Smooths frequency tracking across GOD-tier occlusion and trims high-speed airtime (`RC-4`). | **VALIDATED IN LIVE** (Kanade `75% >= 300`: `320/470/213/326`, `0` wipes) |
-| **H3.1 (V0.2.1)** | H3 + causal `floor_phase_gate_cycles=0.12` + `v02_kalman_window_rescue` + promote `v02` default | `controller/phase.py`, `controller/fsm_policy.py`, `controller/kalman_phase.py`, `jump_rope_bot.py` | Eliminates `floor` half-cycle teleports (`283->6`) and rescues `arc` partial-occlusion `awm` collapses (`diag_14@297.1s`). | **ACCEPTED — New Default** (21-round A/B: `0` anom, `floor_tp -97.9%`, `min_match=95.2%`) |
+| **H3.1 (V0.2.1)** | H3 + causal `floor_phase_gate_cycles=0.12` + `v02_kalman_window_rescue` + promote `v02` default | `controller/phase.py`, `controller/fsm_policy.py`, `controller/kalman_phase.py`, `jump_rope_bot.py` | Eliminates `floor` half-cycle teleports (`283->6`) and rescues `arc` partial-occlusion `awm` collapses (`diag_14@297.1s`). | **VALIDATED IN LIVE — Superseded by V0.2.2** (Phase B.3: Kanade **610** / mean `336.2`, `50%>=300`; Roboco mean `276.8`) |
+| **H3.2 (V0.2.2)** | H3.1 + `HALF_B` `0–85ms` boost (`support_width<=280`) & `ktte<=290` + `v02_arc_braking_hold` + `floor_res` `ktte` guard | `controller/fsm_policy.py`, `controller/kalman_phase.py` | Fixes `HALF_B` `0.66` physical collision offset (9/27), `arc` deceleration early-lands (7/27), and `floor_res` deceleration leaks (6/27). | **ACCEPTED — New Default** (31-round A/B: `early_floor=0`, `floor_tp: 446->11`, `min_match=92.4%`) |
 
 ## 2. Offline A/B Replay Summary (`tools/replay_ab.py` across 4 `diagnostics.json` traces)
 | Trace | Policy | Rec Taps | Pol Taps | Match (%) | Anomalies | `delta_p50` | `ctrl_cpu_p95` | Key Failure-Window Effect |
@@ -44,3 +45,11 @@ Run via `tools/replay_ab.py --policies baseline v01 v02 --workers 8`:
 | `baseline` | 21 | 120 | 3 | 0 | 20 | 283 | 94.3% | Misses `@342.2s`, `@524.9s`, `@297.1s` |
 | `v01` (with `floor` gate) | 21 | **0** | **0** | **0** | **6** | **6 (-97.9%)** | **95.2%** | Rescues `diag_12` `@341.81s` & `@524.41s`, `diag_13#R2` `-202ms` |
 | **`v02` (V0.2.1 default)** | 21 | **0** | **0** | **0** | **6** | **6 (-97.9%)** | **95.2%** | All `v01` rescues **plus** `v02_kalman_window_rescue` `@296.82s` (`diag_14#R1@297.08s`) & `@191.18s` (`diag_10#R1`) |
+
+## 5. Full 31-Round Offline A/B Replay (V0.2.2 across `diag_04..diag_16`)
+Run via `tools/replay_ab.py --policies baseline v02 --workers 8`:
+
+| Policy | Valid Rounds | `early_floor_res` | `early_arc_res` | `dt < 350ms` | `wipes` | `floor_tp` (`\|dph\|>0.18`) | Min Match (%) | Key Failure-Window Gains |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `baseline` | 31 | 176 | 6 | 0 | 29 | 446 | 91.9% | Misses/early-triggers across slow `HALF_B`, deceleration, & teleports |
+| **`v02` (V0.2.2 default)** | 31 | **0** | **0** | **0** | **9** | **11 (-97.5%)** | **92.4%** | Shifts `HALF_B` slow-floor fails `+34..+107ms` earlier (`diag_15/16`), holds back decelerating `arc` by `+34..+77ms`, blocks premature `v02_kalman_window_rescue` (`@142.3s`, `@262.6s`) & deceleration `floor_reservation_due` (`@174.1s`) |

@@ -156,3 +156,110 @@ def test_v02_kalman_window_rescue_triggers_on_partial_occlusion_awm_collapse(mon
     assert d.reason == "v02_kalman_window_rescue"
     assert pol.last_diagnostic.get("v02_kalman_window_rescue") is True
     assert 14.0 <= d.hold_ms <= 28.0
+
+
+def test_v02_arc_braking_hold_and_floor_res_ktte_guard(monkeypatch):
+    from controller.decision import BoxDecision
+    from controller.fsm_policy import OptimizedJumpPolicy
+
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    tpl = pol.templates[arc_idx]
+    stamp = 1_000_000_000
+
+    # Seed Kalman tracker with 6 updates
+    pol.kalman.reset()
+    for k in range(6):
+        pol.kalman.step(stamp + k * 17_000_000, "arc", 0.05 + k * 0.015, 1.41, True)
+
+    step_phases = iter([0.08, 0.097, 0.114, 0.131, 0.148, 0.250])
+
+    def fake_arc_braking(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        ph = next(step_phases)
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 150.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+        }
+        return BoxDecision(
+            ph > 0.14,
+            "repair_window_supported" if ph > 0.14 else "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=ph,
+            frequency_hz=1.41,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_arc_braking)
+    pol.armed = True
+    obs = Observation(
+        features=np.array(tpl[18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    t = stamp + 6 * 17_000_000
+    for _ in range(5):
+        d_hold = pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000)
+        t += 17_000_000
+    # Over 4 intervals of 17ms (0.068s), dph=0.068 -> f_inst=1.00Hz < 0.82*1.41=1.156Hz
+    assert d_hold.jump is False
+    assert d_hold.reason == "v02_arc_braking_hold"
+
+    # Next frame has large forward step (0.148 -> 0.250), pushing f_inst > 0.82*1.41 -> jumps normally
+    d_go = pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000)
+    assert d_go.jump is True and d_go.reason == "repair_window_supported"
+
+    # Part 2: floor_reservation_due rejected when Kalman detects deceleration (k_tte_ms > max_ktte)
+    floor_idx = pol.names.index("floor")
+    pol.kalman.reset()
+    for k in range(6):
+        pol.kalman.step(t + k * 17_000_000, "floor", 0.70 + k * 0.008, 0.50, True)
+    # Place Kalman phase at 0.02 (event 0.25 is 0.23 cycles away @ 0.50Hz = 460ms > 268.95+50)
+    pol.kalman.phase = 0.02
+    pol.kalman.freq_hz = 0.50
+    pol.kalman.last_ns = t + 6 * 17_000_000
+    pol.floor_pending = {"id": 10, "event_ns": t + 400_000_000, "deadline_ns": t}
+
+    def fake_floor_res(self, frame, s, shape, *, now_ns=None):
+        self.mode = floor_idx
+        self.last_diagnostic = {
+            "family": "floor",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 250.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.0035,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+        }
+        return BoxDecision(
+            True,
+            "floor_reservation_due",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="floor",
+            phase=0.05,
+            frequency_hz=0.80,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_floor_res)
+    t_f = t + 7 * 17_000_000
+    d_rej = pol.observe(obs, t_f, (540, 960), now_ns=t_f + 5_000_000)
+    assert d_rej.jump is False
+    assert d_rej.reason == "stale_reservation_rejected"
+    assert pol.floor_pending is None

@@ -121,7 +121,7 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         phase: float | None,
         frequency_hz: float | None,
     ) -> float:
-        """Return lead boost (0-42ms) for asymmetric slow floor HALF_B (phase 0.45-0.78)."""
+        """Return lead boost (0-85ms) for asymmetric slow floor HALF_B (phase 0.45-0.78)."""
         if (
             family != "floor"
             or phase is None
@@ -130,8 +130,8 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             or not (0.25 <= float(frequency_hz) < 0.72)
         ):
             return 0.0
-        scale = max(0.0, min(1.0, (0.72 - float(frequency_hz)) / (0.72 - 0.58)))
-        return 42.0 * scale
+        scale = max(0.0, min(1.0, (0.72 - float(frequency_hz)) / (0.72 - 0.56)))
+        return 85.0 * scale
 
     def reset(self):
         super().reset()
@@ -209,7 +209,8 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
                     half_b_boost if family == "floor" else 0.0
                 )
                 min_ok = self.floor_late_rescue_min_ms if family == "floor" else self.late_rescue_min_ms
-                if ec > lead_ms + 50.0 or ec < min_ok:
+                max_ec = min(lead_ms + 50.0, 330.0) if family == "floor" else (lead_ms + 50.0)
+                if ec > max_ec or ec < min_ok:
                     if family == "floor":
                         self.floor_pending = None
                         self.floor_evidence.clear()
@@ -260,12 +261,13 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             and half_b_boost > 0.0
             and diag.get("used_current_observation")
             and d.observation_quality == "visible"
-            and fmass >= 0.85
+            and fmass >= 0.90
+            and d.support_width_ms is not None
+            and d.support_width_ms <= 280.0
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
         ):
             base_lead = float(self.config["floor_lead_ms"])
-            awm = diag.get("action_window_mass", 0.0)
-            if ec is not None and base_lead < ec <= base_lead + half_b_boost and awm >= 0.60:
+            if ec is not None and base_lead < ec <= base_lead + half_b_boost:
                 diag["v01_floor_half_b_lead"] = True
                 return replace(d, jump=True, reason="v01_floor_half_b_lead")
 

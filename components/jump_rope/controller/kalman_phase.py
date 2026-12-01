@@ -1,6 +1,7 @@
 """V0.2 Experimental: Alpha-Beta / Kalman phase tracker and speed-adaptive pulse duration."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import replace
 import math
 
@@ -116,19 +117,34 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
 
     def __init__(self, name, config, **kwargs):
         self.kalman = AlphaBetaPhaseTracker()
+        self._phase_ring = deque(maxlen=6)
         super().__init__(name, config, max_occlusion_carry_ms=220.0, **kwargs)
 
     def reset(self):
         super().reset()
         self.kalman.reset()
+        self._phase_ring.clear()
 
     def invalidate_observation(self):
         super().invalidate_observation()
         self.kalman.reset()
+        self._phase_ring.clear()
 
     def mark_loss(self, stamp):
         super().mark_loss(stamp)
         self.kalman.reset()
+        self._phase_ring.clear()
+
+    def _instantaneous_freq_hz(self, mode: str | None) -> float | None:
+        if mode is None or len(self._phase_ring) < 5:
+            return None
+        if any(m != mode for _, m, _ in self._phase_ring):
+            return None
+        dt = (self._phase_ring[-1][0] - self._phase_ring[0][0]) / 1e9
+        dph = (self._phase_ring[-1][2] - self._phase_ring[0][2]) % 1.0
+        if 0.04 < dt < 0.16 and 0.01 < dph < 0.35:
+            return dph / dt
+        return None
 
     def observe(self, frame, stamp, shape, *, now_ns=None):
         d = super().observe(frame, stamp, shape, now_ns=now_ns)
@@ -149,9 +165,56 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             if raw_tte is not None:
                 k_tte_ms = max(0.0, raw_tte - (now - int(stamp)) / 1e6)
 
+        if reliable and d.mode is not None and d.phase is not None:
+            if self._phase_ring and self._phase_ring[-1][1] != d.mode:
+                self._phase_ring.clear()
+            self._phase_ring.append((int(stamp), d.mode, float(d.phase)))
+        f_inst = self._instantaneous_freq_hz(d.mode)
+
         diag["kalman_phase"] = round(k_phase, 4) if k_phase is not None else None
         diag["kalman_freq_hz"] = round(k_freq, 4) if k_freq is not None else None
         diag["kalman_tte_ms"] = round(k_tte_ms, 2) if k_tte_ms is not None else None
+        diag["instantaneous_freq_hz"] = round(f_inst, 3) if f_inst is not None else None
+
+        # Fix #3: Kalman deceleration guard on floor_reservation_due
+        if d.jump and d.reason == "floor_reservation_due" and self.kalman.good_updates >= 6 and k_tte_ms is not None:
+            base_lead = float(self.config["floor_lead_ms"])
+            hb = self._half_b_floor_boost_ms("floor", d.phase, d.frequency_hz)
+            if k_tte_ms > base_lead + hb + 50.0:
+                self.floor_pending = None
+                self.floor_evidence.clear()
+                self.suppressed_duplicates += 1
+                diag["suppressed_duplicate"] = True
+                d = replace(d, jump=False, reason="stale_reservation_rejected")
+
+        # Fix #2b: Hold back 1-2 frames on arc if rope is actively braking at top of swing
+        if d.jump and d.reason == "repair_window_supported" and family == "arc":
+            ec_val = diag.get("event_center_ms")
+            fq = d.frequency_hz or 0.0
+            if fq >= 1.20 and ec_val is not None and ec_val > 125.0 and f_inst is not None and f_inst < 0.82 * fq:
+                diag["v02_arc_braking_hold"] = True
+                d = replace(d, jump=False, reason="v02_arc_braking_hold")
+
+        # Fix #1b: Kalman acceleration trigger on slow HALF_B floor
+        if (
+            not d.jump
+            and d.reason == "repair_window_not_supported"
+            and diag.get("fsm_state") == "READY_GROUNDED"
+            and self.armed
+            and family == "floor"
+            and d.phase is not None
+            and 0.45 <= float(d.phase) < 0.78
+            and (d.frequency_hz or 0.0) < 0.65
+            and self.kalman.good_updates >= 6
+            and k_tte_ms is not None
+            and diag.get("used_current_observation")
+            and diag.get("family_mass", 0.0) >= 0.90
+            and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
+        ):
+            ec_val = diag.get("event_center_ms")
+            if ec_val is not None and 268.95 < ec_val <= 385.0 and 110.0 <= k_tte_ms <= 290.0:
+                diag["v02_kalman_half_b_accel"] = True
+                d = replace(d, jump=True, reason="v02_kalman_half_b_accel")
 
         # Kalman occlusion bridge when template pure prediction timed out (up to 220ms)
         if (
@@ -171,7 +234,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             if 40.0 <= k_tte_ms <= lead_ms:
                 d = replace(d, jump=True, reason="v02_kalman_occlusion_carry")
 
-        # Partial-occlusion awm collapse rescue on arc passages using smooth Kalman tte
+        # Fix #2a: Tightened partial-occlusion awm collapse rescue on arc passages using smooth Kalman tte
         if (
             not d.jump
             and d.reason == "repair_window_not_supported"
@@ -184,11 +247,14 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and diag.get("family_mass", 0.0) >= 0.70
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
         ):
-            lead_ms = speed_lead_ms(self.config["arc_lead_ms"], k_freq, "arc", self.config)
-            ec = diag.get("event_center_ms")
-            if ec is not None and 20.0 <= ec <= lead_ms and 40.0 <= k_tte_ms <= lead_ms:
-                diag["v02_kalman_window_rescue"] = True
-                d = replace(d, jump=True, reason="v02_kalman_window_rescue")
+            eff_freq = max(float(k_freq), float(d.frequency_hz or 0.0))
+            lead_ms = speed_lead_ms(self.config["arc_lead_ms"], eff_freq, "arc", self.config)
+            ec_val = diag.get("event_center_ms")
+            if ec_val is not None and 35.0 <= ec_val <= lead_ms and 40.0 <= k_tte_ms <= lead_ms:
+                low_conf = d.observation_quality != "visible" or diag.get("family_mass", 0.0) < 0.85
+                if low_conf or (ec_val <= lead_ms - 15.0 and k_tte_ms <= lead_ms - 10.0):
+                    diag["v02_kalman_window_rescue"] = True
+                    d = replace(d, jump=True, reason="v02_kalman_window_rescue")
 
         hold_ms = compute_hold_ms(k_freq or d.frequency_hz, family, self.config)
         diag["recommended_hold_ms"] = hold_ms
