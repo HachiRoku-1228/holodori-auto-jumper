@@ -83,3 +83,76 @@ def test_v02_policy_emits_adaptive_hold_ms_when_jumping():
         d = pol.observe(obs, stamp + i * 17_000_000, (540, 960), now_ns=stamp + i * 17_000_000 + 5_000_000)
     assert "kalman_freq_hz" in pol.last_diagnostic
     assert 14.0 <= pol.last_diagnostic["recommended_hold_ms"] <= 28.0
+
+
+def test_v02_kalman_window_rescue_triggers_on_partial_occlusion_awm_collapse(monkeypatch):
+    from controller.decision import BoxDecision
+    from controller.fsm_policy import OptimizedJumpPolicy
+
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc_alternate")
+    tpl = pol.templates[arc_idx]
+    stamp = 1_000_000_000
+    for i in range(12):
+        obs = Observation(
+            features=np.array(tpl[(10 + i) % len(tpl)], float),
+            valid=np.ones(4, bool),
+            rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+            marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+            detections=np.empty((0, 6), np.float32),
+            timings_ms={},
+        )
+        pol.observe(obs, stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+
+    # Warm Kalman tracker with 8 reliable updates around 0.90 Hz heading toward event 0.336
+    pol.kalman.reset()
+    t_k = stamp
+    for k in range(8):
+        pol.kalman.step(t_k, "arc_alternate", (0.12 + k * 0.015) % 1.0, 0.90, True)
+        t_k += 17_000_000
+    assert pol.kalman.good_updates >= 6
+
+    def fake_super_observe(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.73,
+            "mode_mass": 0.73,
+            "event_center_ms": 103.8,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+        }
+        return BoxDecision(
+            False,
+            "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc_alternate",
+            phase=0.22,
+            frequency_hz=0.81,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_super_observe)
+    pol.armed = True
+    pol.kalman.phase = 0.22
+    pol.kalman.freq_hz = 0.90
+    pol.kalman.last_ns = t_k - 17_000_000
+    obs = Observation(
+        features=np.array(tpl[30], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    d = pol.observe(obs, t_k, (540, 960), now_ns=t_k + 5_000_000)
+    assert d.jump is True
+    assert d.reason == "v02_kalman_window_rescue"
+    assert pol.last_diagnostic.get("v02_kalman_window_rescue") is True
+    assert 14.0 <= d.hold_ms <= 28.0

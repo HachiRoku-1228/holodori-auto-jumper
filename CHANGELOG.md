@@ -2,7 +2,13 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.1.1 (Default Policy — Offline 13-Round Verified)
+### V0.2.1 (New Default Policy — Offline 21-Round Verified)
+- Promoted `V02KalmanPolicy` (`v02`) to default policy in `components/jump_rope/jump_rope_bot.py` (`JUMPROPE_POLICY` defaults to `'v02'`; `'v01'` and `'baseline'` remain selectable).
+- Added causal `floor` anti-teleport gate (`floor_phase_gate_cycles=0.12`) in `components/jump_rope/controller/phase.py` and enabled in `OptimizedJumpPolicy` (`fsm_policy.py`), cutting `floor` half-cycle teleports by `-97.9%` (`283 -> 6` across 21 rounds).
+- Added `v02_kalman_window_rescue` in `components/jump_rope/controller/kalman_phase.py` to rescue partial-occlusion `arc` `awm`-collapse passages using smooth Kalman `ktte`.
+- Added unit tests (`test_floor_phase_gate_prevents_half_cycle_teleport`, `test_v02_kalman_window_rescue_triggers_on_partial_occlusion_awm_collapse`) and `floor_phase_teleports` tracking in `tools/replay_ab.py` (`294 passed, 2 skipped`).
+
+### V0.1.1 (Superseded by V0.2.1)
 - Updated `components/jump_rope/controller/fsm_policy.py`:
   - `DropoutTolerantPlayer`: rejects 1–3 frame marker teleports (`(ground - y) > 0.16`, X jump `> marker_x_jump`, or outside `main_x_range`) via `<=80ms` carry instead of wiping `self.ground` (`RC-3`).
   - `OptimizedJumpPolicy`: adds `_half_b_floor_boost_ms` (`0–42ms` boost for slow `HALF_B` `phase in [0.45, 0.78)`, `v01_floor_half_b_lead`) and raises floor `v01_late_rescue` minimum to `floor_late_rescue_min_ms=110.0` (`arc` remains `35.0ms`, `RC-1`).

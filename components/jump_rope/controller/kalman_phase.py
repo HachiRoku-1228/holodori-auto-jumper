@@ -171,6 +171,25 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             if 40.0 <= k_tte_ms <= lead_ms:
                 d = replace(d, jump=True, reason="v02_kalman_occlusion_carry")
 
+        # Partial-occlusion awm collapse rescue on arc passages using smooth Kalman tte
+        if (
+            not d.jump
+            and d.reason == "repair_window_not_supported"
+            and diag.get("fsm_state") == "READY_GROUNDED"
+            and self.armed
+            and self.kalman.good_updates >= 6
+            and k_tte_ms is not None
+            and k_freq is not None
+            and family == "arc"
+            and diag.get("family_mass", 0.0) >= 0.70
+            and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
+        ):
+            lead_ms = speed_lead_ms(self.config["arc_lead_ms"], k_freq, "arc", self.config)
+            ec = diag.get("event_center_ms")
+            if ec is not None and 20.0 <= ec <= lead_ms and 40.0 <= k_tte_ms <= lead_ms:
+                diag["v02_kalman_window_rescue"] = True
+                d = replace(d, jump=True, reason="v02_kalman_window_rescue")
+
         hold_ms = compute_hold_ms(k_freq or d.frequency_hz, family, self.config)
         diag["recommended_hold_ms"] = hold_ms
         if d.jump:

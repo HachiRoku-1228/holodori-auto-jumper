@@ -59,6 +59,7 @@ class RepairPhasePolicy:
         self.families=[config['modes'][m]['family'] for m in self.names]
         self.family_indices={f:np.array([i for i,x in enumerate(self.families) if x==f]) for f in set(self.families)}
         self.passage_distance=np.array([np.min((e[:,None]-self.grid[None,:])%1,axis=0) for e in self.events])
+        self.floor_phase_gate_cycles=None
         self.actor=FullFramePlayer(config);self.reset()
 
     @property
@@ -142,7 +143,18 @@ class RepairPhasePolicy:
                     noise=np.maximum(self.sigma[:,None,:]*8,.06)
                     velocity=np.minimum(((expected-observed)/noise)**2,25);velocity[:,:,~known]=0
                     cost+=.35*velocity.sum(2)/max(1,int(known.sum()))
-            likelihood=np.exp(-.5*np.minimum(cost,100));weights=self.weights*likelihood
+            likelihood=np.exp(-.5*np.minimum(cost,100))
+            gate=getattr(self,'floor_phase_gate_cycles',None)
+            if (gate is not None and self.mode is not None and self.phase is not None
+                and self.families[self.mode]=='floor' and self.last_good is not None
+                and 0<=stamp-self.last_good<=250_000_000 and float(self.weights[self.mode].sum())>=.80):
+                pred_p=(self.phase+self.frequency[self.mode]*dt)%1.0
+                dist=np.abs(((self.grid-pred_p+0.5)%1.0)-0.5)
+                inside=dist<=gate
+                if float(likelihood[self.mode,inside].max())>1e-8:
+                    likelihood=likelihood.copy()
+                    likelihood[self.mode,~inside]*=1e-4
+            weights=self.weights*likelihood
             if weights.sum()<1e-25:weights=likelihood+1e-25
             self.weights=weights/weights.sum();self.last_good=stamp
             if censored.any():quality='partial_visible_bounds'

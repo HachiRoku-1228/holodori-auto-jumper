@@ -12,3 +12,10 @@
   - Identified 4 root causes explaining `145–409` variance (`RC-1` `HALF_B` floor asymmetry `14/14` vs `0/270` `HALF_A`, `RC-2` stale reservation leak, `RC-3` 1-frame marker outlier wipe, `RC-4` high-speed arc cycle).
   - Implemented & verified **V0.1.1** surgical fixes in `controller/fsm_policy.py` + 4 new unit tests (`292 passed, 2 skipped`) + upgraded `tools/replay_ab.py` to 13-round parallel A/B replay (`early_floor: 71 -> 0`, `early_arc: 3 -> 0`, `ground_wipes: 12 -> 4`, `min_match=96.3%`).
   - Next: Pause for Phase B.2 live testing (V0.1.1 default `v01`, then optional `v02` test).
+- **2026-12-01 (Session 3 — Phase B.2 Forensics & V0.2.1 Promotion):**
+  - Fixed direct `main_ui.py` launch `PYTHONPATH` issue (`77e4452`).
+  - Analyzed 14 Phase B.2 rounds (`diag_11..14`): V0.1.1 pushed Roboco to a new record **615** (`diag_12`, `early_res=0`); V0.2 hit **75% `>=300`** on Kanade (`320, 470, 213, 326`, `wipes=0`, `early_res=0`).
+  - Identified `133` `floor` half-cycle phase teleports (`20` linked to failures, including both `F1` & `F3` of `615`) and `arc` partial-occlusion `awm` collapses (`diag_14#R1@297.08s`).
+  - Implemented **V0.2.1**: causal `floor_phase_gate_cycles=0.12` (`controller/phase.py` + `controller/fsm_policy.py`), `v02_kalman_window_rescue` (`controller/kalman_phase.py`), and promoted `v02` to default in `jump_rope_bot.py`.
+  - Verified with `pytest -q` (**`294 passed, 2 skipped`**) and 21-round offline A/B replay (`floor_tp: 283 -> 6`, `early_floor=0`, `min_match=95.2%`).
+  - Next: Pause for Phase B.3 live testing on **V0.2.1 default** (Kanade + Roboco).

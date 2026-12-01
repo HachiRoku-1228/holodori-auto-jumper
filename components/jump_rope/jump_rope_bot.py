@@ -16,13 +16,13 @@ LOG=logging.getLogger('jump-rope-auto')
 
 def _build_policy(timing_position, *, backend=None):
     cfg = control_config(timing_position, backend=backend)
-    selected = os.environ.get('JUMPROPE_POLICY', 'v01').strip().lower()
+    selected = os.environ.get('JUMPROPE_POLICY', 'v02').strip().lower()
     if selected == 'baseline':
         return ArcCarryPolicy('jump-rope', cfg)
-    if selected == 'v02':
-        from controller.kalman_phase import V02KalmanPolicy
-        return V02KalmanPolicy('jump-rope', cfg)
-    return OptimizedJumpPolicy('jump-rope', cfg)
+    if selected == 'v01':
+        return OptimizedJumpPolicy('jump-rope', cfg)
+    from controller.kalman_phase import V02KalmanPolicy
+    return V02KalmanPolicy('jump-rope', cfg)
 
 def visible_hearts(crop):
     import numpy as np

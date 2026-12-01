@@ -119,11 +119,13 @@ def replay_round(trace_name: str, obs_round: list[dict], failure_events: list[di
     prev_stamp = None
     last_hearts = None
     prev_player_state = None
+    prev_floor_phase = None
     policy_clicks = []
     ctrl_ms = []
     anomalies = []
     reason_counts: dict[str, int] = {}
     ground_wipe_outliers = 0
+    floor_phase_teleports = 0
     prev_jump_ns = None
 
     for e in obs_round:
@@ -150,6 +152,16 @@ def replay_round(trace_name: str, obs_round: list[dict], failure_events: list[di
         if prev_player_state == "grounded" and dec.player_state == "locating_ground":
             ground_wipe_outliers += 1
         prev_player_state = dec.player_state
+
+        fam = (policy.last_diagnostic or {}).get("family")
+        if fam == "floor" and dec.phase is not None:
+            if prev_floor_phase is not None:
+                dph = abs(((float(dec.phase) - prev_floor_phase + 0.5) % 1.0) - 0.5)
+                if dph > 0.18:
+                    floor_phase_teleports += 1
+            prev_floor_phase = float(dec.phase)
+        else:
+            prev_floor_phase = None
 
         if dec.jump:
             down_ns = now_ns + 1_500_000
@@ -227,6 +239,7 @@ def replay_round(trace_name: str, obs_round: list[dict], failure_events: list[di
             "not_ready": sum(1 for a in anomalies if a["kind"] == "not_ready"),
         },
         "ground_wipe_outliers": ground_wipe_outliers,
+        "floor_phase_teleports": floor_phase_teleports,
         "reason_counts": reason_counts,
         "anomaly_details": anomalies[:10],
         "ctrl_cpu_ms": pct(ctrl_ms),
@@ -275,18 +288,19 @@ def main() -> None:
         trace_name = res["trace"]
         pol = res["policy"]
         ac = res["anomaly_counts"]
-        st = agg.setdefault(pol, {"rounds": 0, "early_floor": 0, "early_arc": 0, "dt_lt350": 0, "wipes": 0, "matches": [], "cpu95": []})
+        st = agg.setdefault(pol, {"rounds": 0, "early_floor": 0, "early_arc": 0, "dt_lt350": 0, "wipes": 0, "floor_tp": 0, "matches": [], "cpu95": []})
         st["rounds"] += 1
         st["early_floor"] += ac["early_floor_res"]
         st["early_arc"] += ac["early_arc_res"]
         st["dt_lt350"] += ac["dt_under_350ms"]
         st["wipes"] += res["ground_wipe_outliers"]
+        st["floor_tp"] += res["floor_phase_teleports"]
         st["matches"].append(res["match_pct"])
         if res["ctrl_cpu_ms"]["p95"] is not None:
             st["cpu95"].append(res["ctrl_cpu_ms"]["p95"])
         print(
             f"[{trace_name:42s} | {pol:8s}] rec={res['recorded_taps']:3d} pol={res['policy_taps']:3d} "
-            f"match={res['match_pct']:5.1f}% anom={res['anomalies']} wipe={res['ground_wipe_outliers']} "
+            f"match={res['match_pct']:5.1f}% anom={res['anomalies']} wipe={res['ground_wipe_outliers']} tp={res['floor_phase_teleports']:2d} "
             f"d_p50={res['delta_ms']['p50']}ms cpu95={res['ctrl_cpu_ms']['p95']}ms"
         )
         for fw in res["failure_windows"]:
@@ -301,7 +315,7 @@ def main() -> None:
         max_cpu = max(st["cpu95"]) if st["cpu95"] else 0.0
         print(
             f"  {pol:10s} | rounds={st['rounds']:2d} | early_floor={st['early_floor']:2d} | early_arc={st['early_arc']:2d} "
-            f"| dt<350={st['dt_lt350']:2d} | ground_wipes={st['wipes']:2d} | min_match={min_m:.1f}% | max_cpu95={max_cpu:.2f}ms"
+            f"| dt<350={st['dt_lt350']:2d} | wipes={st['wipes']:2d} | floor_tp={st['floor_tp']:3d} | min_match={min_m:.1f}% | max_cpu95={max_cpu:.2f}ms"
         )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(all_res, ensure_ascii=False, indent=2), encoding="utf-8")

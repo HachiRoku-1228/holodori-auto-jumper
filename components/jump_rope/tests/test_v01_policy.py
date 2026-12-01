@@ -98,11 +98,33 @@ def test_build_policy_env_selection(monkeypatch):
     import jump_rope_bot as jrb
 
     monkeypatch.delenv("JUMPROPE_POLICY", raising=False)
+    assert type(jrb._build_policy(0.5)) is V02KalmanPolicy
+    monkeypatch.setenv("JUMPROPE_POLICY", "v01")
     assert type(jrb._build_policy(0.5)) is OptimizedJumpPolicy
     monkeypatch.setenv("JUMPROPE_POLICY", "baseline")
     assert type(jrb._build_policy(0.5)) is ArcCarryPolicy
     monkeypatch.setenv("JUMPROPE_POLICY", "v02")
     assert type(jrb._build_policy(0.5)) is V02KalmanPolicy
+
+
+def test_floor_phase_gate_prevents_half_cycle_teleport():
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    stamp = _warm_ground(p)
+    floor_idx = p.names.index("floor")
+    floor_tpl = p.templates[floor_idx]
+    # Lock cleanly onto floor HALF_A->midpoint (~0.45)
+    for idx in range(50, 59):
+        d = p.observe(_obs(floor_tpl[idx]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+    assert p.families[p.mode] == "floor"
+    phase_before = float(d.phase)
+    assert 0.38 <= phase_before <= 0.52
+
+    # Inject corrupted observation matching the aliased half-cycle (phase ~ 0.75)
+    d_bad = p.observe(_obs(floor_tpl[96]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    dph = abs(((float(d_bad.phase) - phase_before + 0.5) % 1.0) - 0.5)
+    assert dph < 0.15
 
 
 def test_marker_outlier_rejected_without_ground_wipe():

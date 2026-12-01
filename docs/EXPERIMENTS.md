@@ -6,8 +6,9 @@
 | **H0 (V0.0)** | Multi-adapter DXGI probe + `MssCapture` fallback | `vision.py`, `window_control.py`, `jump_rope_bot.py` | Probing `(device_idx, output_idx)` + seamless `mss` fallback eliminates `COMError(-2005270524)` crash. | **ACCEPTED** (20/20 capture tests pass) |
 | **H1 (V0.1-FSM)** | Explicit FSM + `self.armed` & live-contradiction guard on reservations | `controller/fsm_policy.py` (`enable_dropout_carry=False, enable_late_rescue=False`) | Eliminates stale `floor_reservation_due` (`410–768ms` early) and unarmed duplicate triggers without altering valid jump timing. | **ACCEPTED** (`0` anomalies across all 4 traces, `d_p50=0.0ms`) |
 | **H2 (V0.1-Full)** | H1 + `<=80ms` marker carry + `<=180ms` rope occlusion carry + late-window rescue (`>=35ms`) | `controller/fsm_policy.py` (`OptimizedJumpPolicy`, default) | Recovers marker-flicker wipeouts (`roboco@71.5s`), mode-switch ambiguity (`kanade@173.7s`), and late-window refusals (`diag_04@205.2s`). | **ACCEPTED — Superseded by V0.1.1** (Phase B live: Kanade `145–409`, Best `428`; Roboco `166–~356`) |
-| **H2.1 (V0.1.1)** | H2 + 1–3f marker outlier rejection (`RC-3`), `HALF_B` slow-floor boost (`0–42ms`) & `110ms` floor rescue min (`RC-1`), proactive stale-res clear (`RC-2`) | `controller/fsm_policy.py` | Eliminates stale reservations (`71+3 -> 0`), false ground wipes (`12 -> 4`), and shifts asymmetric slow `HALF_B` floor jumps `33–55ms` earlier without early anomalies. | **ACCEPTED — Default** (13-round A/B: `0` anom, `min_match=96.3%`) |
-| **H3 (V0.2-Exp)** | H2.1 + `AlphaBetaPhaseTracker` (up to `220ms` bridge) + speed-adaptive `hold_ms` (`14–25ms`) | `controller/kalman_phase.py`, `input_pulse.py`, `controller/decision.py` | Smooths frequency tracking across GOD-tier occlusion and trims high-speed airtime (`RC-4`). | **OFFLINE PASS (Experimental)** (`JUMPROPE_POLICY=v02`) |
+| **H2.1 (V0.1.1)** | H2 + 1–3f marker outlier rejection (`RC-3`), `HALF_B` slow-floor boost (`0–42ms`) & `110ms` floor rescue min (`RC-1`), proactive stale-res clear (`RC-2`) | `controller/fsm_policy.py` | Eliminates stale reservations (`71+3 -> 0`), false ground wipes (`12 -> 4`), and shifts asymmetric slow `HALF_B` floor jumps `33–55ms` earlier without early anomalies. | **ACCEPTED — Superseded by V0.2.1** (Phase B.2: Roboco **615**, `0` early_res) |
+| **H3 (V0.2-Exp)** | H2.1 + `AlphaBetaPhaseTracker` (up to `220ms` bridge) + speed-adaptive `hold_ms` (`14–25ms`) | `controller/kalman_phase.py`, `input_pulse.py`, `controller/decision.py` | Smooths frequency tracking across GOD-tier occlusion and trims high-speed airtime (`RC-4`). | **VALIDATED IN LIVE** (Kanade `75% >= 300`: `320/470/213/326`, `0` wipes) |
+| **H3.1 (V0.2.1)** | H3 + causal `floor_phase_gate_cycles=0.12` + `v02_kalman_window_rescue` + promote `v02` default | `controller/phase.py`, `controller/fsm_policy.py`, `controller/kalman_phase.py`, `jump_rope_bot.py` | Eliminates `floor` half-cycle teleports (`283->6`) and rescues `arc` partial-occlusion `awm` collapses (`diag_14@297.1s`). | **ACCEPTED — New Default** (21-round A/B: `0` anom, `floor_tp -97.9%`, `min_match=95.2%`) |
 
 ## 2. Offline A/B Replay Summary (`tools/replay_ab.py` across 4 `diagnostics.json` traces)
 | Trace | Policy | Rec Taps | Pol Taps | Match (%) | Anomalies | `delta_p50` | `ctrl_cpu_p95` | Key Failure-Window Effect |
@@ -34,3 +35,12 @@ Run via `tools/replay_ab.py --policies baseline v01 v02 --workers 8`:
 | `baseline` | 13 | 71 | 3 | 0 | 12 | 94.3% | Stale reservations (`330–769ms`) + misses `@71.5s`, `@320.7s`, `@374.0s` |
 | **`v01` (V0.1.1 default)** | 13 | **0** | **0** | **0** | **4** | **96.3%** | Shifts 5 slow `HALF_B` floor fails `18–36ms` earlier (`ec=284–310ms`), blocks all 6 stale/hopeless `<110ms` taps, **rescues** `diag_10#R2@320.75s` (`my=58.2` outlier rejected!) |
 | `v02` (experimental) | 13 | **0** | **0** | **0** | **4** | **96.3%** | Same rescues + adaptive `hold_ms` (`14–25ms`) for live `RC-4` airtime reduction |
+
+## 4. Full 21-Round Offline A/B Replay (V0.2.1 across `diag_04..diag_14`)
+Run via `tools/replay_ab.py --policies baseline v01 v02 --workers 8`:
+
+| Policy | Valid Rounds | `early_floor_res` | `early_arc_res` | `dt < 350ms` | `wipes` | `floor_tp` (`\|dph\|>0.18`) | Min Match (%) | Key Failure-Window Rescues |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `baseline` | 21 | 120 | 3 | 0 | 20 | 283 | 94.3% | Misses `@342.2s`, `@524.9s`, `@297.1s` |
+| `v01` (with `floor` gate) | 21 | **0** | **0** | **0** | **6** | **6 (-97.9%)** | **95.2%** | Rescues `diag_12` `@341.81s` & `@524.41s`, `diag_13#R2` `-202ms` |
+| **`v02` (V0.2.1 default)** | 21 | **0** | **0** | **0** | **6** | **6 (-97.9%)** | **95.2%** | All `v01` rescues **plus** `v02_kalman_window_rescue` `@296.82s` (`diag_14#R1@297.08s`) & `@191.18s` (`diag_10#R1`) |
