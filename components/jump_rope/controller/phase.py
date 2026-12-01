@@ -60,6 +60,8 @@ class RepairPhasePolicy:
         self.family_indices={f:np.array([i for i,x in enumerate(self.families) if x==f]) for f in set(self.families)}
         self.passage_distance=np.array([np.min((e[:,None]-self.grid[None,:])%1,axis=0) for e in self.events])
         self.floor_phase_gate_cycles=None
+        self.adaptive_freq=False;self.adaptive_guard=False
+        self._vfx_accel_hint=False;self._vfx_brake_hint=False
         self.actor=FullFramePlayer(config);self.reset()
 
     @property
@@ -67,7 +69,7 @@ class RepairPhasePolicy:
     def _clear_belief(self):
         self.weights=np.full((self.m,self.n),1/(self.m*self.n));self.frequency=self.initial_frequency.copy()
         self.mode=None;self.phase=None;self.last_good=None;self.motion=deque(maxlen=40);self.phase_history=deque(maxlen=20);self.guard_previous=None;self.passage_seen=False
-        self._last_floor_lock=None
+        self._last_floor_lock=None;self._freq_change_streak=0
     def reset(self):
         self._clear_belief();self.actor.reset();self.last_ns=None;self.last_down=None;self.armed=True;self.recovery_until=0;self.last_diagnostic={}
     def mark_loss(self,stamp):
@@ -92,6 +94,9 @@ class RepairPhasePolicy:
                 self.passage_seen=True
         self.guard_previous=(stamp,mode,coordinate) if supported else None
         fallback=(center is not None and center>(1. if family=='arc' else .5)*.5/self.frequency[mode])
+        if (self.adaptive_guard and not self.armed and fallback
+            and self.last_down is not None and stamp-self.last_down>80_000_000):
+            self.passage_seen=True
         if (not self.armed and (self.passage_seen or fallback) and self.last_down is not None
             and stamp-self.last_down>self.config['minimum_rejump_ms']*1e6):
             self.armed=True
@@ -168,18 +173,39 @@ class RepairPhasePolicy:
         mode,bin_index=np.unravel_index(self.weights.argmax(),self.weights.shape);phase=bin_index/self.n
         mass=float(self.weights[mode].sum())
         if used:
-            if self.mode!=mode:self.phase_history.clear()
+            if self.mode!=mode:self.phase_history.clear();self._freq_change_streak=0
             self.phase_history.append((stamp,phase))
             while self.phase_history and stamp-self.phase_history[0][0]>220_000_000:self.phase_history.popleft()
             if len(self.phase_history)>=4 and mass>.65:
                 ts=np.array([(s-stamp)/1e9 for s,_ in self.phase_history]);ps=np.unwrap(np.array([p for _,p in self.phase_history])*2*np.pi)/(2*np.pi)
                 if np.ptp(ts)>=.065 and np.max(np.abs(np.diff(ps)))<.12:
                     ts-=ts.mean();slope=float(ts@(ps-ps.mean())/max(1e-12,float(ts@ts)))
-                    if .15<slope<4 and .4*self.frequency[mode]<slope<2*self.frequency[mode]:
-                        gain=min(.12,dt*4);self.frequency[mode]=(1-gain)*self.frequency[mode]+gain*slope
+                    target_slope=None;gain=0.
+                    if self.adaptive_freq:
+                        recent=[x for x in self.phase_history if stamp-x[0]<=110_000_000]
+                        short_slope=None
+                        if len(recent)>=4 and mass>.78:
+                            ts_s=np.array([(s-stamp)/1e9 for s,_ in recent]);ps_s=np.unwrap(np.array([p for _,p in recent])*2*np.pi)/(2*np.pi)
+                            if np.ptp(ts_s)>=.050 and np.max(np.abs(np.diff(ps_s)))<.12:
+                                ts_s-=ts_s.mean();cand=float(ts_s@(ps_s-ps_s.mean())/max(1e-12,float(ts_s@ts_s)))
+                                if .15<cand<4.:short_slope=cand
+                        if short_slope is not None and short_slope>1.22*self.frequency[mode]:
+                            self._freq_change_streak=self._freq_change_streak+1 if self._freq_change_streak>0 else 1
+                        else:
+                            self._freq_change_streak=0
+                        accel_req=2 if self._vfx_accel_hint else 3
+                        if (self._freq_change_streak>=accel_req and short_slope is not None
+                            and mass>.85 and .4*self.frequency[mode]<short_slope<2.2*self.frequency[mode]):
+                            target_slope=short_slope;gain=min(.26,dt*10.)
+                    if target_slope is None and .15<slope<4 and .4*self.frequency[mode]<slope<2*self.frequency[mode]:
+                        target_slope=slope;gain=min(.12,dt*4)
+                    if target_slope is not None and gain>0:
+                        self.frequency[mode]=(1-gain)*self.frequency[mode]+gain*target_slope
                         scale=self.frequency[mode]/self.initial_frequency[mode]
                         for i in range(self.m):
                             if i!=mode:self.frequency[i]=self.initial_frequency[i]*scale
+                else:
+                    self._freq_change_streak=0
         self.mode=mode;self.phase=phase;family=self.families[mode];indices=self.family_indices[family]
         family_mass=float(self.weights[indices].sum())
         if used and family_mass>=0.80 and family=='floor':

@@ -9,17 +9,32 @@ from .fsm_policy import OptimizedJumpPolicy
 from .speed import speed_lead_ms
 
 
-def compute_hold_ms(frequency_hz: float | None, family: str | None, config: dict | None = None) -> float:
-    """Adapt jump press duration (8-45 ms, calibrated 14-25 ms) to rope passage rate.
+def compute_hold_ms(
+    frequency_hz: float | None,
+    family: str | None,
+    config: dict | None = None,
+    *,
+    red_fire: bool = False,
+    blue_wind: bool = False,
+) -> float:
+    """Adapt jump press duration (8-65 ms) to rope speed and turner skill VFX.
 
     Manual video physics (02_manual_111_var_jump & 03_manual_2rounds_144_118) show:
       - Short tap (~25ms): ~60-64px height, ~383-400ms airtime
-      - Long hold: ~100px height, ~517-567ms airtime
-    At high passage rates (interval < 800 ms), trimming hold_ms down to 14 ms
-    reduces unnecessary airtime and maximizes grounded landing margin.
+      - Long hold (~55ms): ~100px height, ~517-567ms airtime
+    Red-fire aura precedes braking -> switch to a high jump (default 55 ms) on
+    non-hyper-fast passages so the player stays airborne across the braked rope.
+    At high passage rates or blue-wind acceleration, trim hold_ms down for fast
+    landing recovery.
     """
     cfg = config or {}
     base_hold = float(cfg.get("hold_ms", 25.0))
+    if red_fire and (
+        (family == "floor" and (not frequency_hz or frequency_hz < 0.90))
+        or (family == "arc" and (not frequency_hz or frequency_hz < 1.15))
+    ):
+        return round(float(cfg.get("red_fire_hold_ms", 55.0)), 2)
+
     if not frequency_hz or not math.isfinite(frequency_hz) or frequency_hz <= 0:
         return base_hold
     divisor = 2.0 if family == "floor" else 1.0
@@ -32,7 +47,10 @@ def compute_hold_ms(frequency_hz: float | None, family: str | None, config: dict
     min_hold = float(cfg.get("dynamic_hold_min_ms", 14.0))
     max_hold = float(cfg.get("dynamic_hold_max_ms", 28.0))
     reduction = max(0.0, (ref_ms - passage_interval_ms) * slope)
-    return round(max(min_hold, min(max_hold, base_hold - reduction)), 2)
+    hold = base_hold - reduction
+    if blue_wind and not red_fire and passage_interval_ms < 950.0:
+        hold -= float(cfg.get("blue_wind_hold_trim_ms", 3.0))
+    return round(max(min_hold, min(max_hold, hold)), 2)
 
 
 class AlphaBetaPhaseTracker:
@@ -46,11 +64,14 @@ class AlphaBetaPhaseTracker:
 
     def reset(self) -> None:
         self.mode: str | None = None
+        self.family: str | None = None
+        self._event_phase: float | None = None
         self.phase: float | None = None
         self.freq_hz: float | None = None
         self.last_ns: int | None = None
         self.good_updates = 0
         self.rejected_streak = 0
+        self._signed_res_streak = 0
 
     def step(
         self,
@@ -59,16 +80,43 @@ class AlphaBetaPhaseTracker:
         obs_phase: float | None,
         obs_freq_hz: float | None,
         reliable: bool,
+        *,
+        family: str | None = None,
+        event_phase: float | None = None,
+        accel_hint: bool = False,
     ) -> tuple[float | None, float | None]:
-        if self.mode != mode or self.phase is None or self.last_ns is None:
+        same_family_switch = (
+            self.mode != mode
+            and self.phase is not None
+            and self.last_ns is not None
+            and self.family is not None
+            and family is not None
+            and self.family == family
+            and self._event_phase is not None
+            and event_phase is not None
+        )
+        if same_family_switch:
+            # Seamlessly map tracked phase into the sibling mode's phase frame (e.g. arc <-> arc_alternate)
+            self.phase = (self.phase - self._event_phase + float(event_phase)) % 1.0
+            self.mode = mode
+            self._event_phase = float(event_phase)
+        elif self.mode != mode or self.phase is None or self.last_ns is None:
             if reliable and obs_phase is not None and obs_freq_hz is not None and obs_freq_hz > 0:
                 self.mode = mode
+                self.family = family
+                self._event_phase = float(event_phase) if event_phase is not None else None
                 self.phase = float(obs_phase) % 1.0
                 self.freq_hz = float(obs_freq_hz)
                 self.last_ns = int(stamp_ns)
                 self.good_updates = 1
                 self.rejected_streak = 0
+                self._signed_res_streak = 0
             return self.phase, self.freq_hz
+
+        if family is not None:
+            self.family = family
+        if event_phase is not None:
+            self._event_phase = float(event_phase)
 
         dt = (stamp_ns - self.last_ns) / 1e9
         if dt <= 0 or dt > 0.5:
@@ -80,11 +128,14 @@ class AlphaBetaPhaseTracker:
 
         if not reliable or obs_phase is None:
             self.phase = pred_phase
+            self._signed_res_streak = 0
             return self.phase, self.freq_hz
 
         residual = ((float(obs_phase) - pred_phase + 0.5) % 1.0) - 0.5
-        if abs(residual) > self.gate_cycles:
+        gate = min(self.gate_cycles, 0.12) if same_family_switch else self.gate_cycles
+        if abs(residual) > gate:
             self.rejected_streak += 1
+            self._signed_res_streak = 0
             if self.rejected_streak < 4:
                 self.phase = pred_phase
                 return self.phase, self.freq_hz
@@ -97,13 +148,23 @@ class AlphaBetaPhaseTracker:
             return self.phase, self.freq_hz
 
         self.rejected_streak = 0
+        if residual >= 0.015:
+            self._signed_res_streak = self._signed_res_streak + 1 if self._signed_res_streak > 0 else 1
+        elif residual <= -0.015:
+            self._signed_res_streak = self._signed_res_streak - 1 if self._signed_res_streak < 0 else -1
+        else:
+            self._signed_res_streak = 0
+
+        fast_omega = abs(self._signed_res_streak) >= (2 if accel_hint else 3)
+        eff_beta = min(0.22, self.beta * 2.5) if fast_omega else self.beta
         self.phase = (pred_phase + self.alpha * residual) % 1.0
         if dt >= 0.004:
-            omega_corr = (self.beta / dt) * residual
+            omega_corr = max(-0.25, min(0.25, (eff_beta / dt) * residual))
             new_freq = max(0.25, min(3.5, self.freq_hz + omega_corr))
             # Gently anchor to template-estimated frequency when available
             if obs_freq_hz and obs_freq_hz > 0:
-                new_freq = 0.85 * new_freq + 0.15 * float(obs_freq_hz)
+                anchor_w = 0.10 if fast_omega else 0.15
+                new_freq = (1.0 - anchor_w) * new_freq + anchor_w * float(obs_freq_hz)
             self.freq_hz = new_freq
         self.good_updates += 1
         return self.phase, self.freq_hz
@@ -122,25 +183,43 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         self.kalman = AlphaBetaPhaseTracker()
         self._phase_ring = deque(maxlen=6)
         self._last_arc_ec: tuple[int, float] | None = None
+        self._turner_vfx = None
+        self._prev_arc_unobserved = False
         super().__init__(name, config, max_occlusion_carry_ms=220.0, **kwargs)
+        self.adaptive_freq = True
+        self.adaptive_guard = True
+
+    def set_turner_vfx(self, vfx) -> None:
+        self._turner_vfx = vfx
+        self._vfx_accel_hint = bool(vfx and getattr(vfx, "blue_wind", False))
+        self._vfx_brake_hint = bool(vfx and getattr(vfx, "red_fire", False))
+
+    def _clear_vfx_state(self) -> None:
+        self._turner_vfx = None
+        self._vfx_accel_hint = False
+        self._vfx_brake_hint = False
+        self._prev_arc_unobserved = False
 
     def reset(self):
         super().reset()
         self.kalman.reset()
         self._phase_ring.clear()
         self._last_arc_ec = None
+        self._clear_vfx_state()
 
     def invalidate_observation(self):
         super().invalidate_observation()
         self.kalman.reset()
         self._phase_ring.clear()
         self._last_arc_ec = None
+        self._clear_vfx_state()
 
     def mark_loss(self, stamp):
         super().mark_loss(stamp)
         self.kalman.reset()
         self._phase_ring.clear()
         self._last_arc_ec = None
+        self._clear_vfx_state()
 
     def _instantaneous_freq_hz(self, mode: str | None) -> float | None:
         if mode is None or len(self._phase_ring) < 5:
@@ -165,7 +244,17 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and diag.get("family_mass", 0.0) >= 0.85
             and diag.get("mode_mass", 0.0) >= 0.65
         )
-        k_phase, k_freq = self.kalman.step(int(stamp), d.mode, d.phase, d.frequency_hz, reliable)
+        ev_phase = float(self.events[self.mode][0]) if (self.mode is not None and len(self.events[self.mode])) else None
+        k_phase, k_freq = self.kalman.step(
+            int(stamp),
+            d.mode,
+            d.phase,
+            d.frequency_hz,
+            reliable,
+            family=family,
+            event_phase=ev_phase,
+            accel_hint=bool(getattr(self, "_vfx_accel_hint", False)),
+        )
         k_tte_ms = None
         if self.mode is not None and k_phase is not None:
             raw_tte = self.kalman.time_to_event_ms(self.events[self.mode])
@@ -206,24 +295,32 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                 diag["v02_arc_braking_hold"] = True
                 d = replace(d, jump=False, reason="v02_arc_braking_hold")
 
-        # Pure 1-frame continuity confirmation against mirror teleports without altering belief weights
+        # Pure 1-frame continuity confirmation against mirror teleports without altering belief weights.
+        # Do not block deep drops (y_top > 0.35) or transitions out of unobserved gaps.
+        feats = diag.get("features") or []
+        y_top = feats[0] if len(feats) >= 1 and feats[0] is not None else None
+        deep_drop = y_top is not None and float(y_top) > 0.35
+        unobs_exit = bool(self._prev_arc_unobserved and ec_now is not None and ec_now <= 115.0)
         if (
             d.jump
             and family == "arc"
             and d.reason == "repair_window_supported"
             and ec_now is not None
             and self._last_arc_ec is not None
+            and not deep_drop
+            and not unobs_exit
         ):
             prev_ts, prev_ec = self._last_arc_ec
             if 0 < (int(stamp) - prev_ts) <= 40_000_000 and prev_ec >= 280.0 and (prev_ec - ec_now) > 120.0:
                 diag["v02_arc_teleport_hold"] = True
                 d = replace(d, jump=False, reason="v02_arc_teleport_hold")
+        self._prev_arc_unobserved = (family == "arc" and not diag.get("used_current_observation"))
         if family == "arc" and ec_now is not None and diag.get("family_mass", 0.0) >= 0.80:
             self._last_arc_ec = (int(stamp), float(ec_now))
         elif family != "arc":
             self._last_arc_ec = None
 
-        # Fix #1b: Kalman acceleration trigger on slow HALF_B floor
+        # Fix #1b: Kalman acceleration trigger on slow HALF_B floor (expanded under active accel/blue-wind)
         if (
             not d.jump
             and d.reason == "repair_window_not_supported"
@@ -239,12 +336,22 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and diag.get("family_mass", 0.0) >= 0.90
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
         ):
+            accel_active = bool(getattr(self, "_vfx_accel_hint", False)) or (
+                f_inst is not None and (d.frequency_hz or 0.0) > 0 and f_inst >= 1.25 * float(d.frequency_hz)
+            )
+            max_ec = 410.0 if accel_active else 385.0
+            max_ktte = 315.0 if accel_active else 290.0
             ec_val = diag.get("event_center_ms")
-            if ec_val is not None and 268.95 < ec_val <= 385.0 and 110.0 <= k_tte_ms <= 290.0:
+            if ec_val is not None and 268.95 < ec_val <= max_ec and 110.0 <= k_tte_ms <= max_ktte:
                 diag["v02_kalman_half_b_accel"] = True
                 d = replace(d, jump=True, reason="v02_kalman_half_b_accel")
 
-        # Kalman occlusion bridge when template pure prediction timed out (up to 220ms)
+        # Kalman occlusion bridge when template pure prediction timed out (up to 300ms on fast arc, 220ms else)
+        carry_limit_ns = (
+            300_000_000
+            if (family == "arc" and self.kalman.good_updates >= 8 and k_freq is not None and k_freq >= 1.25)
+            else 220_000_000
+        )
         if (
             not d.jump
             and d.reason == "no_supported_observation"
@@ -254,13 +361,33 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and k_tte_ms is not None
             and k_freq is not None
             and self.last_reliable_ns is not None
-            and 0 <= (now - self.last_reliable_ns) <= 220_000_000
+            and 0 <= (now - self.last_reliable_ns) <= carry_limit_ns
             and family in ("floor", "arc")
         ):
             base_lead = self.config["floor_lead_ms" if family == "floor" else "arc_lead_ms"]
             lead_ms = speed_lead_ms(base_lead, k_freq, family, self.config)
             if 40.0 <= k_tte_ms <= lead_ms:
                 d = replace(d, jump=True, reason="v02_kalman_occlusion_carry")
+
+        # V0.3 mode-flip rescue: when arc <-> arc_alternate flips backward cleanly, trust continuous Kalman phase
+        if (
+            not d.jump
+            and d.reason in ("repair_window_not_supported", "no_supported_observation")
+            and diag.get("fsm_state") == "READY_GROUNDED"
+            and self.armed
+            and family == "arc"
+            and self.kalman.good_updates >= 8
+            and self.kalman.rejected_streak >= 1
+            and k_tte_ms is not None
+            and k_freq is not None
+            and k_freq >= 1.20
+            and diag.get("family_mass", 0.0) >= 0.80
+            and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
+        ):
+            lead_ms = speed_lead_ms(self.config["arc_lead_ms"], float(k_freq), "arc", self.config)
+            if ec_now is not None and ec_now > lead_ms + 40.0 and 40.0 <= k_tte_ms <= lead_ms:
+                diag["v02_kalman_mode_flip_rescue"] = True
+                d = replace(d, jump=True, reason="v02_kalman_mode_flip_rescue")
 
         # Fix #2a: Tightened partial-occlusion awm collapse rescue on arc passages using smooth Kalman tte
         if (
@@ -284,8 +411,13 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                     diag["v02_kalman_window_rescue"] = True
                     d = replace(d, jump=True, reason="v02_kalman_window_rescue")
 
-        hold_ms = compute_hold_ms(d.frequency_hz or k_freq, family, self.config)
+        red_fire = bool(getattr(self, "_vfx_brake_hint", False))
+        blue_wind = bool(getattr(self, "_vfx_accel_hint", False))
+        hold_ms = compute_hold_ms(d.frequency_hz or k_freq, family, self.config, red_fire=red_fire, blue_wind=blue_wind)
         diag["recommended_hold_ms"] = hold_ms
+        diag["turner_vfx_red_fire"] = red_fire
+        diag["turner_vfx_blue_wind"] = blue_wind
+        diag["kalman_rejected_streak"] = self.kalman.rejected_streak
         if d.jump:
             return replace(d, hold_ms=hold_ms)
         return d

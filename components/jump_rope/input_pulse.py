@@ -27,7 +27,7 @@ class Pulse:
                                    'expired' if valid_until_ns is not None and self._clock() > valid_until_ns else None)
             if self.last_rejection:
                 return False
-            duration_ms = 25.0 if hold_ms is None else max(8.0, min(45.0, float(hold_ms)))
+            duration_ms = 25.0 if hold_ms is None else max(8.0, min(65.0, float(hold_ms)))
             if isinstance(context, dict):
                 context['requested_ms'] = duration_ms
             self._context = context

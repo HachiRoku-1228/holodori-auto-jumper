@@ -58,13 +58,15 @@ def test_pulse_supports_variable_hold_ms_and_clamps_bounds():
 
     pulse = Pulse(down, up)
     try:
-        # Clamps below 8ms -> 8.0ms, above 45ms -> 45.0ms
+        # Clamps below 8ms -> 8.0ms, above 65ms -> 65.0ms
         assert pulse.press({"id": 1}, valid_until_ns=None, hold_ms=12.0)
         time.sleep(0.03)
         assert pulse.press({"id": 2}, valid_until_ns=None, hold_ms=2.0)
         time.sleep(0.03)
-        assert events[0][2] == 12.0
-        assert events[2][2] == 8.0
+        assert pulse.press({"id": 3}, valid_until_ns=None, hold_ms=90.0)
+        time.sleep(0.08)
+        down_reqs = [e[2] for e in events if e[0] == "down"]
+        assert down_reqs == [12.0, 8.0, 65.0]
     finally:
         pulse.close()
 

@@ -1,0 +1,411 @@
+"""Unit tests for V0.3 dynamic turner VFX detection, adaptive frequency, and mode-flip continuity."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import time
+
+import cv2
+import numpy as np
+import pytest
+
+JUMP_ROPE_DIR = Path(__file__).resolve().parents[1]
+if str(JUMP_ROPE_DIR) not in sys.path:
+    sys.path.insert(0, str(JUMP_ROPE_DIR))
+
+from controller.decision import BoxDecision
+from controller.fsm_policy import OptimizedJumpPolicy
+from controller.kalman_phase import AlphaBetaPhaseTracker, V02KalmanPolicy, compute_hold_ms
+from controller.phase import RepairPhasePolicy
+from detector import Observation
+from timing_control import control_config
+from turner_vfx import LEFT_TURNER_ROI, RIGHT_TURNER_ROI, TurnerVfxDetector, TurnerVfxState
+
+
+def _paint_roi(frame: np.ndarray, roi: tuple[float, float, float, float], bgr: tuple[int, int, int]) -> None:
+    h, w = frame.shape[:2]
+    x1, y1 = int(round(w * roi[0])), int(round(h * roi[1]))
+    x2, y2 = int(round(w * roi[2])), int(round(h * roi[3]))
+    frame[y1:y2, x1:x2] = bgr
+
+
+def test_turner_vfx_detector_synthetic_confirm_latch_and_bowl_rejection():
+    det = TurnerVfxDetector(latch_ms=850.0, confirm_frames=2)
+    neutral = np.full((540, 960, 3), 60, dtype=np.uint8)
+    red_frame = neutral.copy()
+    _paint_roi(red_frame, RIGHT_TURNER_ROI, (10, 120, 250))  # bright orange-red fire
+
+    blue_frame = neutral.copy()
+    _paint_roi(blue_frame, LEFT_TURNER_ROI, (250, 235, 190))  # electric cyan-blue glow
+
+    bowl_frame = neutral.copy()
+    _paint_roi(bowl_frame, RIGHT_TURNER_ROI, (30, 80, 130))  # brown curry bowl
+
+    t0 = 1_000_000_000
+    s1 = det.observe(red_frame, t0)
+    assert s1.red_fire is False  # needs 2 consecutive frames
+    s2 = det.observe(red_frame, t0 + 17_000_000)
+    assert s2.red_fire is True
+    assert s2.blue_wind is False
+    assert s2.side == "right"
+
+    # Remains latched within 850 ms on neutral frames
+    s3 = det.observe(neutral, t0 + 300_000_000)
+    assert s3.red_fire is True
+    s4 = det.observe(neutral, t0 + 700_000_000)
+    assert s4.red_fire is True
+
+    # Decays after 850 ms (keep gap <= 500ms from previous frame so no gap-reset needed)
+    det.observe(neutral, t0 + 800_000_000)
+    s5 = det.observe(neutral, t0 + 950_000_000)
+    assert s5.red_fire is False
+
+    # Brown bowl does not trigger red_fire or blue_wind
+    det.reset()
+    det.observe(bowl_frame, t0)
+    sb = det.observe(bowl_frame, t0 + 17_000_000)
+    assert sb.red_fire is False and sb.blue_wind is False
+
+    # Blue wind requires 2 frames and latches left side
+    det.reset()
+    assert det.observe(blue_frame, t0).blue_wind is False
+    sb2 = det.observe(blue_frame, t0 + 17_000_000)
+    assert sb2.blue_wind is True and sb2.red_fire is False and sb2.side == "left"
+
+
+def test_turner_vfx_real_failure_frames_smoke():
+    base = Path(r"D:\Holodori_JumpingRope\Holodori-videos")
+    p_red = base / "diag_21_kanade_Ver2.4_six round/20261201-224017-990066/round-01/failure-window/023254.jpg"
+    p_blue = base / "diag_22_roboco_Ver2.4_four round/20261201-232837-121558/round-01/failure-window/015911.jpg"
+    p_bowl = base / "diag_21_kanade_Ver2.4_six round/20261201-224749-222320/round-01/failure-window/006291.jpg"
+    if not (p_red.exists() and p_blue.exists() and p_bowl.exists()):
+        pytest.skip("Recorded failure screenshots unavailable")
+
+    det = TurnerVfxDetector(confirm_frames=2)
+    for path, expect_red, expect_blue in (
+        (p_red, True, False),
+        (p_blue, False, True),
+        (p_bowl, False, None),
+    ):
+        det.reset()
+        im = cv2.imread(str(path))
+        assert im is not None
+        det.observe(im, 1_000_000_000)
+        st = det.observe(im, 1_016_000_000)
+        assert st.red_fire is expect_red
+        if expect_blue is not None:
+            assert st.blue_wind is expect_blue
+
+
+def test_compute_hold_ms_vfx_awareness():
+    cfg = control_config(0.5)
+    # Default behavior unchanged
+    assert compute_hold_ms(0.75, "floor", cfg) == 25.0
+    # Red fire activates 55 ms high jump for slow/mid floor and arc
+    assert compute_hold_ms(0.70, "floor", cfg, red_fire=True) == 55.0
+    assert compute_hold_ms(0.95, "arc", cfg, red_fire=True) == 55.0
+    # Excluded on hyper-fast passages where 55 ms would hurt next-cycle recovery
+    assert compute_hold_ms(1.10, "floor", cfg, red_fire=True) < 25.0
+    assert compute_hold_ms(1.40, "arc", cfg, red_fire=True) < 25.0
+    # Blue wind trims hold slightly when passage interval < 950 ms
+    base_fast = compute_hold_ms(1.30, "arc", cfg)
+    blue_fast = compute_hold_ms(1.30, "arc", cfg, blue_wind=True)
+    assert blue_fast == pytest.approx(base_fast - 3.0, abs=0.05)
+
+
+def test_kalman_tracker_survives_same_family_mode_flip_without_reset():
+    tracker = AlphaBetaPhaseTracker()
+    ev_alt = 0.33571918629588415
+    ev_arc = 0.3671875
+    freq = 1.65
+    stamp = 1_000_000_000
+    for k in range(8):
+        ph = (0.85 + k * freq * 0.017) % 1.0
+        tracker.step(
+            stamp + k * 17_000_000,
+            "arc_alternate",
+            ph,
+            freq,
+            True,
+            family="arc",
+            event_phase=ev_alt,
+        )
+    assert tracker.good_updates == 8
+    # Simulate mode flip arc_alternate -> arc accompanied by a -0.22 backward phase glitch
+    t_flip = stamp + 8 * 17_000_000
+    expected_new = ((tracker.phase + freq * 0.017) - ev_alt + ev_arc) % 1.0
+    bad_obs = (expected_new - 0.22) % 1.0
+    p_after, f_after = tracker.step(
+        t_flip,
+        "arc",
+        bad_obs,
+        freq,
+        True,
+        family="arc",
+        event_phase=ev_arc,
+    )
+    assert tracker.good_updates == 8  # did NOT reset!
+    assert tracker.rejected_streak == 1
+    assert abs(((p_after - expected_new + 0.5) % 1.0) - 0.5) < 0.01
+    assert f_after == pytest.approx(freq, abs=0.02)
+
+
+def test_v03_mode_flip_rescue_and_extended_carry_and_deep_drop_unblocked(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    arc_alt_idx = pol.names.index("arc_alternate")
+    tpl = pol.templates[arc_idx]
+    stamp = 1_000_000_000
+    obs = Observation(
+        features=np.array(tpl[18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+
+    # 1) Seed 8 updates on arc_alternate then flip to arc with stale ec=320ms while Kalman tte ~110ms
+    pol.kalman.reset()
+    ev_alt = float(pol.events[arc_alt_idx][0])
+    for k in range(8):
+        pol.kalman.step(
+            stamp + k * 17_000_000,
+            "arc_alternate",
+            (ev_alt - 0.35 + k * 1.65 * 0.017) % 1.0,
+            1.65,
+            True,
+            family="arc",
+            event_phase=ev_alt,
+        )
+
+    def fake_flip_obs(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 320.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+            "features": [0.22, 0.40, 0.20, 0.80],
+        }
+        return BoxDecision(
+            False,
+            "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=0.84,
+            frequency_hz=1.65,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_flip_obs)
+    pol.armed = True
+    t_flip = stamp + 8 * 17_000_000
+    d_flip = pol.observe(obs, t_flip, (540, 960), now_ns=t_flip + 5_000_000)
+    assert d_flip.jump is True
+    assert d_flip.reason == "v02_kalman_mode_flip_rescue"
+
+    # 2) Extended 300ms occlusion carry for fast arc (250ms since last_reliable_ns)
+    pol.last_reliable_ns = t_flip - 245_000_000
+
+    def fake_occ_obs(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 110.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": False,
+            "fsm_state": "READY_GROUNDED",
+            "features": [None, None, None, None],
+        }
+        return BoxDecision(
+            False,
+            "no_supported_observation",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=0.22,
+            frequency_hz=1.65,
+            observation_quality="unobserved",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_occ_obs)
+    d_occ = pol.observe(obs, t_flip + 17_000_000, (540, 960), now_ns=t_flip + 17_000_000)
+    assert d_occ.jump is True
+    assert d_occ.reason == "v02_kalman_occlusion_carry"
+
+    # 3) Deep drop (features[0] > 0.35) must NOT be suppressed by v02_arc_teleport_hold
+    pol._last_arc_ec = (t_flip + 17_000_000, 350.0)
+    pol._prev_arc_unobserved = False
+
+    def fake_deep_drop(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.93,
+            "mode_mass": 0.93,
+            "event_center_ms": 102.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+            "features": [0.42, 0.56, 0.25, 0.78],
+        }
+        return BoxDecision(
+            True,
+            "repair_window_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=0.22,
+            frequency_hz=1.06,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_deep_drop)
+    d_drop = pol.observe(obs, t_flip + 34_000_000, (540, 960), now_ns=t_flip + 39_000_000)
+    assert d_drop.jump is True and d_drop.reason == "repair_window_supported"
+
+
+def test_adaptive_guard_rearms_after_fallback_even_before_minimum_rejump():
+    cfg = control_config(0.5)
+    base_pol = RepairPhasePolicy("jump-rope", cfg)
+    v03_pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = base_pol.names.index("arc")
+    t0 = 1_000_000_000
+    for pol in (base_pol, v03_pol):
+        pol.armed = False
+        pol.passage_seen = False
+        pol.last_down = t0
+        pol.frequency[arc_idx] = 1.0
+        # 100ms after down: fallback is True (center=600ms > 500ms) while still < 350ms minimum_rejump_ms
+        pol._update_guard(t0 + 100_000_000, arc_idx, 0.65, "arc", 0.99, True, True, center=0.60)
+        # 360ms after down: rope sped up so center=420ms (< 500ms), fallback is now False!
+        pol._update_guard(t0 + 360_000_000, arc_idx, 0.92, "arc", 0.99, True, True, center=0.42)
+
+    assert base_pol.armed is False  # baseline deadlocks
+    assert v03_pol.armed is True  # adaptive_guard unlocked cleanly!
+
+
+def test_adaptive_freq_converges_faster_on_sustained_speedup():
+    cfg = control_config(0.5)
+    slow_pol = RepairPhasePolicy("jump-rope", cfg)
+    fast_pol = RepairPhasePolicy("jump-rope", cfg)
+    fast_pol.adaptive_freq = True
+
+    arc_idx = fast_pol.names.index("arc")
+    tpl = fast_pol.templates[arc_idx]
+    n_tpl = len(tpl)
+    t = 1_000_000_000
+    # Warm up 20 frames at reference freq (~0.72 Hz), then jump to 1.45 Hz for 12 frames
+    true_ph = 0.0
+    for k in range(32):
+        freq = 0.72 if k < 20 else 1.45
+        true_ph = (true_ph + freq * 0.017) % 1.0
+        idx = int(true_ph * n_tpl) % n_tpl
+        obs = Observation(
+            features=np.array(tpl[idx], float),
+            valid=np.ones(4, bool),
+            rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+            marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+            detections=np.empty((0, 6), np.float32),
+            timings_ms={},
+        )
+        slow_pol.observe(obs, t, (540, 960), now_ns=t)
+        fast_pol.observe(obs, t, (540, 960), now_ns=t)
+        t += 17_000_000
+
+    assert fast_pol.frequency[arc_idx] >= slow_pol.frequency[arc_idx]
+
+
+def test_kalman_flip_gate_rejects_minus_017_and_clamps_omega_corr():
+    tracker = AlphaBetaPhaseTracker()
+    ev_alt = 0.33571918629588415
+    ev_arc = 0.3671875
+    freq = 1.69
+    stamp = 1_000_000_000
+    for k in range(8):
+        ph = (0.80 + k * freq * 0.017) % 1.0
+        tracker.step(
+            stamp + k * 17_000_000,
+            "arc_alternate",
+            ph,
+            freq,
+            True,
+            family="arc",
+            event_phase=ev_alt,
+        )
+    t_flip = stamp + 8 * 17_000_000
+    expected_new = ((tracker.phase + freq * 0.017) - ev_alt + ev_arc) % 1.0
+    # -0.17 residual would slip past default 0.18 gate, but 0.12 mode-flip gate rejects it!
+    glitch_obs = (expected_new - 0.17) % 1.0
+    p_after, f_after = tracker.step(
+        t_flip,
+        "arc",
+        glitch_obs,
+        1.61,
+        True,
+        family="arc",
+        event_phase=ev_arc,
+    )
+    assert tracker.rejected_streak == 1
+    assert f_after == pytest.approx(freq, abs=0.01)
+
+    # Also verify omega_corr per-step clamp <= 0.25 Hz even on large accepted residual (-0.17)
+    t_next = t_flip + 17_000_000
+    f_before = tracker.freq_hz
+    tracker.step(
+        t_next,
+        "arc",
+        (p_after + f_before * 0.017 - 0.17) % 1.0,
+        f_before,
+        True,
+        family="arc",
+        event_phase=ev_arc,
+        accel_hint=True,
+    )
+    assert abs(tracker.freq_hz - f_before) <= 0.30
+
+
+def test_adaptive_freq_ignores_deceleration_pause():
+    cfg = control_config(0.5)
+    base_pol = RepairPhasePolicy("jump-rope", cfg)
+    v03_pol = RepairPhasePolicy("jump-rope", cfg)
+    v03_pol.adaptive_freq = True
+
+    floor_idx = base_pol.names.index("floor")
+    tpl = base_pol.templates[floor_idx]
+    n_tpl = len(tpl)
+    t = 1_000_000_000
+    true_ph = 0.25
+    for k in range(30):
+        # Normal 0.50 Hz then intra-cycle slow pause at 0.20 Hz for 10 frames
+        freq = 0.50 if k < 20 else 0.20
+        true_ph = (true_ph + freq * 0.017) % 1.0
+        idx = int(true_ph * n_tpl) % n_tpl
+        obs = Observation(
+            features=np.array(tpl[idx], float),
+            valid=np.ones(4, bool),
+            rope_xyxy=(200.0, 295.0, 760.0, 340.0),
+            marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+            detections=np.empty((0, 6), np.float32),
+            timings_ms={},
+        )
+        base_pol.observe(obs, t, (540, 960), now_ns=t)
+        v03_pol.observe(obs, t, (540, 960), now_ns=t)
+        t += 17_000_000
+
+    # Asymmetric adaptive_freq must behave identically on slowdowns (not lag behind baseline)
+    assert v03_pol.frequency[floor_idx] == pytest.approx(base_pol.frequency[floor_idx], abs=1e-6)

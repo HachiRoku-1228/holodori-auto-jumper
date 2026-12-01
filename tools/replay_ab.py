@@ -20,6 +20,7 @@ if str(JUMP_ROPE_DIR) not in sys.path:
 from controller.policy import ArcCarryPolicy  # noqa: E402
 from detector import Observation  # noqa: E402
 from timing_control import control_config  # noqa: E402
+from turner_vfx import TurnerVfxState  # noqa: E402
 
 VIDEOS_DIR = Path(r"D:\Holodori_JumpingRope\Holodori-videos")
 
@@ -145,6 +146,9 @@ def replay_round(trace_name: str, obs_round: list[dict], failure_events: list[di
         model_ns = int((e.get("model_ms") or 8.5) * 1e6)
         now_ns = stamp + model_ns
         obs = _to_obs(e)
+        vfx_raw = e.get("turner_vfx")
+        if isinstance(vfx_raw, dict) and hasattr(policy, "set_turner_vfx"):
+            policy.set_turner_vfx(TurnerVfxState(**vfx_raw))
 
         t0 = time.perf_counter_ns()
         dec = policy.observe(obs, stamp, shape, now_ns=now_ns)
@@ -269,6 +273,20 @@ def _worker_replay(task: tuple[Path, int, str, str]) -> dict:
     return replay_round(trace_name, rinfo["obs"], rinfo["failures"], pol)
 
 
+def _worker_file(task: tuple[Path, list[str]]) -> list[dict]:
+    df, policies = task
+    rel_dir = df.parent.relative_to(VIDEOS_DIR)
+    trace_prefix = str(rel_dir).replace("\\", "/")
+    rounds = _round_events(df)
+    multi = len(rounds) > 1 or "/" in trace_prefix
+    out: list[dict] = []
+    for rinfo in rounds:
+        trace_name = f"{trace_prefix}#R{rinfo['round_id']}" if multi else trace_prefix
+        for pol in policies:
+            out.append(replay_round(trace_name, rinfo["obs"], rinfo["failures"], pol))
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--policies", nargs="+", default=["baseline"])
@@ -280,22 +298,14 @@ def main() -> None:
         p for p in VIDEOS_DIR.rglob("diagnostics.json")
         if "20261130-222306" not in str(p)
     )
-    tasks: list[tuple[Path, int, str, str]] = []
-    for df in diag_files:
-        rel_dir = df.parent.relative_to(VIDEOS_DIR)
-        trace_prefix = str(rel_dir).replace("\\", "/")
-        rounds = _round_events(df)
-        multi = len(rounds) > 1 or "/" in trace_prefix
-        for rinfo in rounds:
-            trace_name = f"{trace_prefix}#R{rinfo['round_id']}" if multi else trace_prefix
-            for pol in args.policies:
-                tasks.append((df, rinfo["round_id"], trace_name, pol))
+    tasks: list[tuple[Path, list[str]]] = [(df, list(args.policies)) for df in diag_files]
 
     if args.workers > 1 and len(tasks) > 1:
         with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            all_res = list(pool.map(_worker_replay, tasks))
+            nested = list(pool.map(_worker_file, tasks))
     else:
-        all_res = [_worker_replay(t) for t in tasks]
+        nested = [_worker_file(t) for t in tasks]
+    all_res = [r for sub in nested for r in sub]
 
     agg: dict[str, dict] = {}
     for res in all_res:

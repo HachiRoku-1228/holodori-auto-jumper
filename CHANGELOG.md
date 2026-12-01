@@ -2,7 +2,18 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.2.4 (Default Policy — Offline 52-Round Verified)
+### V0.3 (Default Policy — Offline 62-Round Verified)
+- **Turner VFX dynamic perception (`components/jump_rope/turner_vfx.py`, wired in `jump_rope_bot.py` & `tools/replay_ab.py`):**
+  - Added lightweight (`~0.50 ms/frame` CPU) dual-ROI HSV/BGR detector (`TurnerVfxDetector`, 2-frame confirm + `850 ms` latch, curry-bowl rejection) logging `turner_vfx` per-frame telemetry (`red_fire` brake cue, `blue_wind` accel cue).
+  - Raised `Pulse.press` upper clamp in `components/jump_rope/input_pulse.py` from `45.0` to `65.0 ms` and updated `compute_hold_ms` (`kalman_phase.py`) to emit `55.0 ms` high jumps on `red_fire` (`floor < 0.90 Hz` or `arc < 1.15 Hz`) and `-3.0 ms` trim on fast `blue_wind` (`< 950 ms` interval).
+- **Asymmetric dual-time-constant adaptive frequency & guard fix (`components/jump_rope/controller/phase.py`):**
+  - Added opt-in `adaptive_freq` (fast-tracks sustained `>1.22x` acceleration in 2–3 frames without pulling slow intra-cycle floor plateaus backwards) and `adaptive_guard` (fixes `same_passage_already_pressed` cycle lockouts when `fallback` appears `>80 ms` after `last_down` then vanishes on speedup).
+- **Same-family `arc` continuity & mode-flip rescue (`components/jump_rope/controller/kalman_phase.py`):**
+  - `AlphaBetaPhaseTracker` preserves tracked `phase`, `freq_hz`, and `good_updates` seamlessly across `arc <-> arc_alternate` flips, tightens flip innovation gate to `0.12` cycles, clamps per-step `omega_corr` to `±0.25 Hz`, and adapts `beta` during sustained multi-frame drift.
+  - Enabled `adaptive_freq` & `adaptive_guard` in `V02KalmanPolicy`, added `v02_kalman_mode_flip_rescue`, extended fast `arc` (`k_freq >= 1.25 Hz`) occlusion carry from `220` to `300 ms`, expanded `v02_kalman_half_b_accel` under active accel, and exempted deep drops (`y_top > 0.35`) / unobserved-gap exits from `v02_arc_teleport_hold`.
+- **Offline tool & verification:** Updated `tools/replay_ab.py` per-file worker dispatch (`_worker_file`), added `components/jump_rope/tests/test_v03_dynamic.py` (`307 passed, 2 skipped, 32 deselected`), and verified 62-round A/B replay (`early_floor=0`, `early_arc=0`, `wipes: 54->16`, `floor_tp: 1062->18`, `diag_21/22 match=96.0%–98.8%`).
+
+### V0.2.4 (`7f07272` — Phase B.6 Live: Kanade Mean `357.5`, Roboco Mean PB `342.8`)
 - **Anti-overfit & regression fix:** Reverted `arc_phase_gate_cycles` / `_last_arc_lock` in `components/jump_rope/controller/phase.py` and `components/jump_rope/controller/fsm_policy.py` after Phase B.5 live data showed `13/33` `arc -> floor` false switches during real overhead fast-drops. Retained `floor_phase_gate_cycles=0.12` + `<=250ms` `_last_floor_lock` cross-flicker memory, `v01_floor_half_b_lead` `<=45ms` brief occlusion tolerance, and `floor` `600ms` hang-time ref (`d.frequency_hz or k_freq`).
 - Updated `V02KalmanPolicy` in `components/jump_rope/controller/kalman_phase.py`:
   - Added strict 1-frame continuity confirmation (`v02_arc_teleport_hold`) blocking `arc` mirror teleports (`prev_ec >= 280 -> ec_now` drop `> 120 ms` within `<= 40 ms`) without altering Bayesian belief weights.

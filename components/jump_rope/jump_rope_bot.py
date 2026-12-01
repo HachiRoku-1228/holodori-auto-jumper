@@ -11,6 +11,7 @@ from timing_control import control_config
 from controller.policy import ArcCarryPolicy
 from controller.fsm_policy import OptimizedJumpPolicy
 from input_timer import TimedPulse,InputRejected
+from turner_vfx import TurnerVfxDetector
 LOG=logging.getLogger('jump-rope-auto')
 
 
@@ -37,6 +38,7 @@ class JumpRopeBot(WindowController):
         super().__init__(config,**kwargs)
         self.detector=detector;self.control=_build_policy(
             self.config.timing_position,backend=getattr(detector,'backend',None))
+        self.vfx_detector=TurnerVfxDetector()
         self.pulse_factory=pulse_factory;self.pulse=None
         self.gate_type=type('SessionGate',(EventRoundGate,),{})
         self.frame_id=0;self._last_hearts=None
@@ -50,6 +52,7 @@ class JumpRopeBot(WindowController):
         if self.pulse:self.pulse.reset('stop')
     def reset_evidence(self,reason):
         if self.pulse:self.pulse.reset(reason)
+        if hasattr(self,'vfx_detector') and self.vfx_detector:self.vfx_detector.reset()
         if reason=='heart_loss':self.control.mark_loss(time.perf_counter_ns())
         elif reason in ('capture_recovered','no_fresh_frame'):self.control.invalidate_observation()
         else:self.control.reset()
@@ -199,6 +202,8 @@ class JumpRopeBot(WindowController):
                                 confirmed_stop_score=self.confirmed_score,score_limit=self.config.score_limit,decision='score_limit_reached'))
                         self._sleep(.01);continue
                 model_start=time.perf_counter_ns();prediction=self.detector.observe(frame,already_cropped=True);inferred=time.perf_counter_ns()
+                vfx=self.vfx_detector.observe(frame,stamp)
+                if hasattr(self.control,'set_turner_vfx'):self.control.set_turner_vfx(vfx)
                 decision=self.control.observe(prediction,stamp,frame.shape[:2],now_ns=time.perf_counter_ns())
                 controlled=time.perf_counter_ns();rope_seen=rope_seen or prediction.rope_xyxy is not None;sent=False
                 if decision.jump:
@@ -211,6 +216,7 @@ class JumpRopeBot(WindowController):
                         input_elapsed=(self.last_tap_at-began/1e9) if sent else None,
                         telemetry=dict(phase='round',frame_id=self.frame_id,capture_ns=stamp,presentation_ns=None,
                             policy=asdict(decision),decision=decision.reason,diagnostic=dict(self.control.last_diagnostic),
+                            turner_vfx=asdict(vfx),
                             source_size=[w,h],capture_begin_ns=capture_begin,capture_ms=(stamp-capture_begin)/1e6,
                             model_timings_ms=getattr(prediction,'timings_ms',{}),
                             confirmed_score=self.confirmed_score,score_limit=self.config.score_limit,
