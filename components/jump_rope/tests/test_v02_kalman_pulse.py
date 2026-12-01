@@ -14,10 +14,13 @@ def test_compute_hold_ms_adapts_to_high_rope_speed():
     # Slow / standard speed -> 25.0 ms
     assert compute_hold_ms(0.75, "arc", cfg) == 25.0
     assert compute_hold_ms(0.42, "floor", cfg) == 25.0
+    # Floor keeps full 25.0 ms hang-time up to 0.833 Hz (600ms interval), then adapts above 0.833 Hz
+    assert compute_hold_ms(0.80, "floor", cfg) == 25.0
+    assert compute_hold_ms(1.0, "floor", cfg) == pytest.approx(21.0, abs=0.1)
+    assert compute_hold_ms(1.4, "floor", cfg) == pytest.approx(15.29, abs=0.05)
+    assert compute_hold_ms(1.6, "floor", cfg) == 14.0
     # High speed arc (~1.67 Hz -> 600ms interval -> 200ms faster -> 25 - 8 = 17.0 ms)
     assert compute_hold_ms(1.6667, "arc", cfg) == pytest.approx(17.0, abs=0.1)
-    # Very high speed floor (~1.0 Hz -> 500ms passage interval -> 25 - 12 = 13 -> clamped 14.0 ms)
-    assert compute_hold_ms(1.0, "floor", cfg) == 14.0
 
 
 def test_alpha_beta_tracker_converges_and_bridges_occlusion():
@@ -263,3 +266,96 @@ def test_v02_arc_braking_hold_and_floor_res_ktte_guard(monkeypatch):
     assert d_rej.jump is False
     assert d_rej.reason == "stale_reservation_rejected"
     assert pol.floor_pending is None
+
+
+def test_v02_high_ec_arc_braking_hold_and_stable_hold_ms(monkeypatch):
+    from controller.decision import BoxDecision
+    from controller.fsm_policy import OptimizedJumpPolicy
+
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    tpl = pol.templates[arc_idx]
+    stamp = 1_000_000_000
+
+    # Part 1: fq=1.30 Hz, ec=160ms (>140ms) with f_inst ~ 1.10 Hz (< 0.88 * 1.30 = 1.144) triggers braking hold
+    pol.kalman.reset()
+    for k in range(6):
+        pol.kalman.step(stamp + k * 17_000_000, "arc", 0.02 + k * 0.018, 1.30, True)
+
+    step_phases = iter([0.08, 0.098, 0.116, 0.134, 0.155])
+
+    def fake_arc_moderate_brake(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        ph = next(step_phases)
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 160.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+        }
+        return BoxDecision(
+            ph >= 0.15,
+            "repair_window_supported" if ph >= 0.15 else "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=ph,
+            frequency_hz=1.30,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_arc_moderate_brake)
+    pol.armed = True
+    obs = Observation(
+        features=np.array(tpl[18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    t = stamp + 6 * 17_000_000
+    for _ in range(5):
+        d = pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000)
+        t += 17_000_000
+    assert d.jump is False
+    assert d.reason == "v02_arc_braking_hold"
+
+    # Part 2: Elevated k_freq (~1.05 Hz) must not collapse floor hold_ms below full 25ms when d.frequency_hz=0.70 Hz
+    pol.kalman.freq_hz = 1.05
+    pol.last_diagnostic["family"] = "floor"
+
+    def fake_floor_jump(self, frame, s, shape, *, now_ns=None):
+        self.mode = self.names.index("floor")
+        self.last_diagnostic = {
+            "family": "floor",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 250.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.0035,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+        }
+        return BoxDecision(
+            True,
+            "repair_window_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="floor",
+            phase=0.56,
+            frequency_hz=0.70,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_floor_jump)
+    d_floor = pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000)
+    assert d_floor.jump is True
+    assert d_floor.hold_ms == 25.0

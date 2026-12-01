@@ -2,7 +2,14 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.2.2 (Default Policy — Offline 31-Round Verified)
+### V0.2.3 (Default Policy — Offline 41-Round Verified)
+- Updated `RepairPhasePolicy` in `components/jump_rope/controller/phase.py` with causal `arc_phase_gate_cycles` (gating both `arc` and `arc_alternate` by aligned `passage_distance`) and `<= 250 ms` `_last_floor_lock` / `_last_arc_lock` cross-flicker memory (cleared on `mark_loss` / `_clear_belief`).
+- Updated `OptimizedJumpPolicy` in `components/jump_rope/controller/fsm_policy.py`: enabled `arc_phase_gate_cycles=0.12` and relaxed `v01_floor_half_b_lead` to tolerate brief (`<= 45 ms`) partial/unobserved frames when `family_mass >= 0.90` and `support_width_ms <= 280.0`.
+- Updated `components/jump_rope/controller/kalman_phase.py`: added `floor` family `dynamic_hold_floor_ref_interval_ms=600.0` in `compute_hold_ms` (preserving full `25.0 ms` hang-time up to `0.833 Hz`), anchored `compute_hold_ms` to stable `d.frequency_hz or k_freq`, and widened `v02_arc_braking_hold` to `f_inst < 0.88 * fq` when `fq >= 1.25` and `ec > 140 ms`.
+- Extended `tools/replay_ab.py` with `arc_phase_teleports` tracking across all 41 valid rounds (`early_floor=0`, `early_arc=0`, `floor_tp: 631->8 (-98.7%)`, `arc_tp: 915->178 (-80.5%)`, `wipes: 36->10`, `max_cpu95=2.30ms`).
+- Added 4 unit tests across `test_v01_policy.py` and `test_v02_kalman_pulse.py` (`299 passed, 2 skipped, 32 deselected`).
+
+### V0.2.2 (`eb7969d` — Phase B.4 Live: Kanade Mean `396.5` / Max `551`, Roboco `75% >= 300`)
 - Calibrated `_half_b_floor_boost_ms` in `components/jump_rope/controller/fsm_policy.py` to `0–85 ms` (`f <= 0.56 -> 85 ms`) matching actual `HALF_B` collision phase (`~0.66` vs template `0.75`), replaced misaligned `awm>=0.60` with `support_width_ms<=280.0` + `family_mass>=0.90`, and capped `floor_reservation_due` contradiction upper bound at `min(lead_ms + 50, 330 ms)`.
 - Updated `V02KalmanPolicy` in `components/jump_rope/controller/kalman_phase.py`:
   - Added 5-frame causal `_instantaneous_freq_hz` (`_phase_ring`) and `v02_arc_braking_hold` to delay `repair_window_supported` 1–2 frames during high-speed `arc` deceleration (`f >= 1.20 Hz`, `f_inst < 0.82 * f`, `ec > 125 ms`).

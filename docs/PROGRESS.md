@@ -22,6 +22,10 @@
 - **2026-12-01 (Session 4 — Phase B.3 Forensics & V0.2.2 Calibration):**
   - Analyzed all 10 untrimmed Phase B.3 V0.2.1 live rounds (`diag_15..16`): Kanade `n=6` reached **`610`** (mean `336.2`, `>=300` **`50%`**, `>=500` `16.7%`); Roboco `n=4` reached `366` (mean `276.8`); only `3/30` failures `<100` while **`17/30` (56.7%) occurred in `100–250` (early GOD-tier)**.
   - Diagnosed 27 observed failures: `9x floor:TOO_LATE` (upstream `HALF_B` `0.75` vs actual `~0.66` physical hit + `awm` misalignment), `7x+3x arc` speed-down / loose `window_rescue`, and `6x floor_reservation_due` deceleration leaks.
-  - Implemented **V0.2.2** (`fsm_policy.py` + `kalman_phase.py`): `0–85ms` `HALF_B` boost (`support_width<=280`), Kalman `HALF_B` accel trigger, `v02_arc_braking_hold` via 5-frame `_instantaneous_freq_hz`, tightened `v02_kalman_window_rescue`, and `floor_reservation_due` `ktte` deceleration guard.
-  - Verified with `pytest -q` (**`295 passed, 2 skipped`**) and 31-round offline A/B replay (`early_floor=0`, `early_arc=0`, `floor_tp: 446->11`, `min_match=92.4%`).
-  - Next: Pause for Phase B.4 live validation (V0.2.2 default, Kanade 6 + Roboco 4).
+  - Implemented **V0.2.2** (`eb7969d`, `fsm_policy.py` + `kalman_phase.py`), `295 passed, 2 skipped`, 31-round A/B `floor_tp: 446->11`.
+- **2026-12-01 (Session 5 — Phase B.4 Forensics & V0.2.3 Arc Gate / Floor Hang-Time Fix):**
+  - Analyzed all 10 Phase B.4 V0.2.2 live rounds (`diag_17..18`): Kanade `n=6` jumped to **`mean=396.5`** (`+60.3`, `min=281`, `median=367.0`, `max=551`, `>=300` **`66.7%`**, `>=500` **`33.3%`**); Roboco `n=4` hit `mean=285.2` (`min=225`, `>=300` **`75.0%`**).
+  - Exact impact-frame forensics (`18` untrimmed failures) revealed **`8/18` (44.4%) `arc`/`arc_alternate` mirror teleports**, **`4/18` (22.2%) fast-`floor` short-`hold_ms` braking early-lands**, `3/18` slow `HALF_B`, `2/18` `floor->arc->floor` flickers, and `1/18` high-`ec` `arc` braking.
+  - Implemented **V0.2.3** (`phase.py`, `fsm_policy.py`, `kalman_phase.py`): causal `arc_phase_gate_cycles=0.12` + `<=250ms` cross-flicker memory (`_last_floor_lock`/`_last_arc_lock`), `45ms` `HALF_B` brief occlusion tolerance, `floor` `600ms` hang-time ref (`d.frequency_hz or k_freq`), and `0.88` high-`ec` `arc` braking hold.
+  - Verified with `pytest -q` (**`299 passed, 2 skipped, 32 deselected`**) and 41-round offline A/B replay (`early_floor=0`, `early_arc=0`, `floor_tp: 631->8 (-98.7%)`, `arc_tp: 915->178 (-80.5%)`, `max_cpu95=2.30ms`).
+  - Next: Pause for Phase B.5 live validation on **V0.2.3 default** (Kanade 6 + Roboco 4).

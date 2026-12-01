@@ -296,3 +296,112 @@ def test_floor_late_rescue_blocks_hopeless_sub_110ms_keeps_arc(monkeypatch):
     monkeypatch.setattr(ArcCarryPolicy, "observe", fake_obs("arc", 45.0, 108.9))
     d3 = p.observe(_obs([0.5, 0.5, 0.2, 0.8]), stamp + 40_000_000, (540, 960), now_ns=stamp + 45_000_000)
     assert d3.jump is True and d3.reason == "v01_late_rescue"
+
+
+def test_arc_phase_gate_prevents_mirror_and_cross_mode_teleport():
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    stamp = _warm_ground(p)
+    arc_idx = p.names.index("arc")
+    arca_idx = p.names.index("arc_alternate")
+    arc_tpl = p.templates[arc_idx]
+    arca_tpl = p.templates[arca_idx]
+    # Lock cleanly onto arc near phase ~0.94 (away from passage ~0.367)
+    for idx in range(113, 121):
+        d = p.observe(_obs(arc_tpl[idx]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+    assert p.families[p.mode] == "arc"
+    ev_before = float(p.events[p.mode][0])
+    dist_before = (ev_before - float(d.phase)) % 1.0
+
+    # Inject same-mode mirror frame (arc bin 22 -> phase ~0.172, ~195ms to event)
+    d_same = p.observe(_obs(arc_tpl[22]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    ev_same = float(p.events[p.names.index(d_same.mode)][0])
+    dist_same = (ev_same - float(d_same.phase)) % 1.0
+    dd_same = abs(((dist_same - dist_before + 0.5) % 1.0) - 0.5)
+    assert dd_same < 0.15
+    assert d_same.jump is False
+    stamp += 17_000_000
+
+    # Inject cross-mode mirror frame (arc_alternate bin 22 -> phase ~0.172)
+    d_cross = p.observe(_obs(arca_tpl[22]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    ev_cross = float(p.events[p.names.index(d_cross.mode)][0])
+    dist_cross = (ev_cross - float(d_cross.phase)) % 1.0
+    dd_cross = abs(((dist_cross - dist_before + 0.5) % 1.0) - 0.5)
+    assert dd_cross < 0.15
+    assert d_cross.jump is False
+
+
+def test_floor_phase_gate_survives_brief_arc_flicker():
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    stamp = _warm_ground(p)
+    floor_idx = p.names.index("floor")
+    arca_idx = p.names.index("arc_alternate")
+    floor_tpl = p.templates[floor_idx]
+    arca_tpl = p.templates[arca_idx]
+    for idx in range(34, 42):
+        d = p.observe(_obs(floor_tpl[idx]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+    assert p.families[p.mode] == "floor"
+    phase_before = float(d.phase)
+
+    # Brief 2-frame arc_alternate flicker
+    for k in range(2):
+        p.observe(_obs(arca_tpl[70 + k]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+
+    # Inject aliased opposite half-cycle floor frame (bin 104 -> ph ~ 0.8125)
+    p.observe(_obs(floor_tpl[104]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    stamp += 17_000_000
+    # Feed normal next floor frames -> recovers onto floor near ~0.32, not teleported to ~0.81
+    for idx in (45, 46, 47):
+        d_rec = p.observe(_obs(floor_tpl[idx]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+    assert p.families[p.mode] == "floor"
+    dph = abs(((float(d_rec.phase) - phase_before + 0.5) % 1.0) - 0.5)
+    assert dph < 0.18
+
+
+def test_half_b_boost_allows_brief_unobserved_frame(monkeypatch):
+    cfg = control_config(0.5)
+    p = OptimizedJumpPolicy("jump-rope", cfg)
+    stamp = _warm_ground(p)
+    floor_idx = p.names.index("floor")
+    floor_tpl = p.templates[floor_idx]
+    for k in range(4):
+        p.observe(_obs(floor_tpl[70 + k]), stamp, (540, 960), now_ns=stamp + 5_000_000)
+        stamp += 17_000_000
+
+    from controller.decision import BoxDecision
+    from controller.policy import ArcCarryPolicy
+
+    def fake_unobserved(self, frame, s, shape, *, now_ns=None):
+        self.last_diagnostic = {
+            "family": "floor",
+            "family_mass": 0.99,
+            "event_center_ms": 320.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.0035,
+            "used_current_observation": False,
+            "pure_prediction_age_ms": 34.0,
+        }
+        return BoxDecision(
+            False,
+            "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            phase=0.56,
+            frequency_hz=0.56,
+            support_width_ms=150.0,
+            observation_quality="unobserved",
+        )
+
+    monkeypatch.setattr(ArcCarryPolicy, "observe", fake_unobserved)
+    p.actor.player_state = "grounded"
+    p.armed = True
+    p.recovery_until = 0
+    d = p.observe(_obs(None), stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert d.jump is True
+    assert d.reason == "v01_floor_half_b_lead"

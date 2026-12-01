@@ -24,7 +24,10 @@ def compute_hold_ms(frequency_hz: float | None, family: str | None, config: dict
         return base_hold
     divisor = 2.0 if family == "floor" else 1.0
     passage_interval_ms = 1000.0 / (frequency_hz * divisor)
-    ref_ms = float(cfg.get("dynamic_hold_ref_interval_ms", 800.0))
+    if family == "floor":
+        ref_ms = float(cfg.get("dynamic_hold_floor_ref_interval_ms", 600.0))
+    else:
+        ref_ms = float(cfg.get("dynamic_hold_ref_interval_ms", 800.0))
     slope = float(cfg.get("dynamic_hold_slope", 0.04))
     min_hold = float(cfg.get("dynamic_hold_min_ms", 14.0))
     max_hold = float(cfg.get("dynamic_hold_max_ms", 28.0))
@@ -191,7 +194,15 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         if d.jump and d.reason == "repair_window_supported" and family == "arc":
             ec_val = diag.get("event_center_ms")
             fq = d.frequency_hz or 0.0
-            if fq >= 1.20 and ec_val is not None and ec_val > 125.0 and f_inst is not None and f_inst < 0.82 * fq:
+            braking = (
+                f_inst is not None
+                and ec_val is not None
+                and (
+                    (fq >= 1.20 and ec_val > 125.0 and f_inst < 0.82 * fq)
+                    or (fq >= 1.25 and ec_val > 140.0 and f_inst < 0.88 * fq)
+                )
+            )
+            if braking:
                 diag["v02_arc_braking_hold"] = True
                 d = replace(d, jump=False, reason="v02_arc_braking_hold")
 
@@ -256,7 +267,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                     diag["v02_kalman_window_rescue"] = True
                     d = replace(d, jump=True, reason="v02_kalman_window_rescue")
 
-        hold_ms = compute_hold_ms(k_freq or d.frequency_hz, family, self.config)
+        hold_ms = compute_hold_ms(d.frequency_hz or k_freq, family, self.config)
         diag["recommended_hold_ms"] = hold_ms
         if d.jump:
             return replace(d, hold_ms=hold_ms)

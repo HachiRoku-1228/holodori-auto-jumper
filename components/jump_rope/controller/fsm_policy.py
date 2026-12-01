@@ -102,6 +102,7 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         late_rescue_min_ms: float = 35.0,
         floor_late_rescue_min_ms: float = 110.0,
         floor_phase_gate_cycles: float | None = 0.12,
+        arc_phase_gate_cycles: float | None = 0.12,
     ):
         self.enable_dropout_carry = enable_dropout_carry
         self.enable_late_rescue = enable_late_rescue
@@ -110,6 +111,7 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         self.floor_late_rescue_min_ms = float(floor_late_rescue_min_ms)
         super().__init__(name, config)
         self.floor_phase_gate_cycles = floor_phase_gate_cycles
+        self.arc_phase_gate_cycles = arc_phase_gate_cycles
         if enable_dropout_carry:
             self.actor = DropoutTolerantPlayer(config)
         self.fsm_state = "INIT_GROUNDING"
@@ -259,8 +261,8 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             and self.armed
             and family == "floor"
             and half_b_boost > 0.0
-            and diag.get("used_current_observation")
-            and d.observation_quality == "visible"
+            and (diag.get("pure_prediction_age_ms") or 0.0) <= 45.0
+            and d.observation_quality in ("visible", "partial_visible_bounds", "unobserved")
             and fmass >= 0.90
             and d.support_width_ms is not None
             and d.support_width_ms <= 280.0
