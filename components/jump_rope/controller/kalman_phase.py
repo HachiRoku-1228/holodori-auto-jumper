@@ -121,22 +121,26 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
     def __init__(self, name, config, **kwargs):
         self.kalman = AlphaBetaPhaseTracker()
         self._phase_ring = deque(maxlen=6)
+        self._last_arc_ec: tuple[int, float] | None = None
         super().__init__(name, config, max_occlusion_carry_ms=220.0, **kwargs)
 
     def reset(self):
         super().reset()
         self.kalman.reset()
         self._phase_ring.clear()
+        self._last_arc_ec = None
 
     def invalidate_observation(self):
         super().invalidate_observation()
         self.kalman.reset()
         self._phase_ring.clear()
+        self._last_arc_ec = None
 
     def mark_loss(self, stamp):
         super().mark_loss(stamp)
         self.kalman.reset()
         self._phase_ring.clear()
+        self._last_arc_ec = None
 
     def _instantaneous_freq_hz(self, mode: str | None) -> float | None:
         if mode is None or len(self._phase_ring) < 5:
@@ -190,21 +194,34 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                 diag["suppressed_duplicate"] = True
                 d = replace(d, jump=False, reason="stale_reservation_rejected")
 
-        # Fix #2b: Hold back 1-2 frames on arc if rope is actively braking at top of swing
-        if d.jump and d.reason == "repair_window_supported" and family == "arc":
-            ec_val = diag.get("event_center_ms")
+        # Fix #2b: Unified arc braking hold across normal/carry/reservation jumps during deceleration
+        ec_now = diag.get("event_center_ms")
+        if (
+            d.jump
+            and family == "arc"
+            and d.reason in ("repair_window_supported", "arc_reservation_due", "v01_occlusion_carry")
+        ):
             fq = d.frequency_hz or 0.0
-            braking = (
-                f_inst is not None
-                and ec_val is not None
-                and (
-                    (fq >= 1.20 and ec_val > 125.0 and f_inst < 0.82 * fq)
-                    or (fq >= 1.25 and ec_val > 140.0 and f_inst < 0.88 * fq)
-                )
-            )
-            if braking:
+            if fq >= 1.20 and ec_now is not None and ec_now > 125.0 and f_inst is not None and f_inst < 0.82 * fq:
                 diag["v02_arc_braking_hold"] = True
                 d = replace(d, jump=False, reason="v02_arc_braking_hold")
+
+        # Pure 1-frame continuity confirmation against mirror teleports without altering belief weights
+        if (
+            d.jump
+            and family == "arc"
+            and d.reason == "repair_window_supported"
+            and ec_now is not None
+            and self._last_arc_ec is not None
+        ):
+            prev_ts, prev_ec = self._last_arc_ec
+            if 0 < (int(stamp) - prev_ts) <= 40_000_000 and prev_ec >= 280.0 and (prev_ec - ec_now) > 120.0:
+                diag["v02_arc_teleport_hold"] = True
+                d = replace(d, jump=False, reason="v02_arc_teleport_hold")
+        if family == "arc" and ec_now is not None and diag.get("family_mass", 0.0) >= 0.80:
+            self._last_arc_ec = (int(stamp), float(ec_now))
+        elif family != "arc":
+            self._last_arc_ec = None
 
         # Fix #1b: Kalman acceleration trigger on slow HALF_B floor
         if (

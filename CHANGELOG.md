@@ -2,7 +2,14 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.2.3 (Default Policy — Offline 41-Round Verified)
+### V0.2.4 (Default Policy — Offline 52-Round Verified)
+- **Anti-overfit & regression fix:** Reverted `arc_phase_gate_cycles` / `_last_arc_lock` in `components/jump_rope/controller/phase.py` and `components/jump_rope/controller/fsm_policy.py` after Phase B.5 live data showed `13/33` `arc -> floor` false switches during real overhead fast-drops. Retained `floor_phase_gate_cycles=0.12` + `<=250ms` `_last_floor_lock` cross-flicker memory, `v01_floor_half_b_lead` `<=45ms` brief occlusion tolerance, and `floor` `600ms` hang-time ref (`d.frequency_hz or k_freq`).
+- Updated `V02KalmanPolicy` in `components/jump_rope/controller/kalman_phase.py`:
+  - Added strict 1-frame continuity confirmation (`v02_arc_teleport_hold`) blocking `arc` mirror teleports (`prev_ec >= 280 -> ec_now` drop `> 120 ms` within `<= 40 ms`) without altering Bayesian belief weights.
+  - Simplified & unified `v02_arc_braking_hold` (`f_inst < 0.82 * fq` when `fq >= 1.20` and `ec > 125 ms`) across `repair_window_supported`, `arc_reservation_due`, and `v01_occlusion_carry` (removing the V0.2.3 secondary `0.88` tier).
+- Updated unit tests (`298 passed, 2 skipped, 32 deselected`) and verified across all **52 valid rounds (`diag_04..diag_20`)**: `early_floor=0`, `early_arc=0`, `wipes: 44->13 (-70.5%)`, `floor_tp: 833->12 (-98.6%)`, `min_match=92.4%`, `max_cpu95=2.08ms`.
+
+### V0.2.3 (`7a8ded0` — Phase B.5 Live: Kanade Mean `315.7`, Roboco Mean `226.8`; `arc_phase_gate` REVERTED)
 - Updated `RepairPhasePolicy` in `components/jump_rope/controller/phase.py` with causal `arc_phase_gate_cycles` (gating both `arc` and `arc_alternate` by aligned `passage_distance`) and `<= 250 ms` `_last_floor_lock` / `_last_arc_lock` cross-flicker memory (cleared on `mark_loss` / `_clear_belief`).
 - Updated `OptimizedJumpPolicy` in `components/jump_rope/controller/fsm_policy.py`: enabled `arc_phase_gate_cycles=0.12` and relaxed `v01_floor_half_b_lead` to tolerate brief (`<= 45 ms`) partial/unobserved frames when `family_mass >= 0.90` and `support_width_ms <= 280.0`.
 - Updated `components/jump_rope/controller/kalman_phase.py`: added `floor` family `dynamic_hold_floor_ref_interval_ms=600.0` in `compute_hold_ms` (preserving full `25.0 ms` hang-time up to `0.833 Hz`), anchored `compute_hold_ms` to stable `d.frequency_hz or k_freq`, and widened `v02_arc_braking_hold` to `f_inst < 0.88 * fq` when `fq >= 1.25` and `ec > 140 ms`.

@@ -268,7 +268,7 @@ def test_v02_arc_braking_hold_and_floor_res_ktte_guard(monkeypatch):
     assert pol.floor_pending is None
 
 
-def test_v02_high_ec_arc_braking_hold_and_stable_hold_ms(monkeypatch):
+def test_v02_arc_teleport_hold_and_unified_braking_and_floor_hold_ms(monkeypatch):
     from controller.decision import BoxDecision
     from controller.fsm_policy import OptimizedJumpPolicy
 
@@ -278,40 +278,6 @@ def test_v02_high_ec_arc_braking_hold_and_stable_hold_ms(monkeypatch):
     tpl = pol.templates[arc_idx]
     stamp = 1_000_000_000
 
-    # Part 1: fq=1.30 Hz, ec=160ms (>140ms) with f_inst ~ 1.10 Hz (< 0.88 * 1.30 = 1.144) triggers braking hold
-    pol.kalman.reset()
-    for k in range(6):
-        pol.kalman.step(stamp + k * 17_000_000, "arc", 0.02 + k * 0.018, 1.30, True)
-
-    step_phases = iter([0.08, 0.098, 0.116, 0.134, 0.155])
-
-    def fake_arc_moderate_brake(self, frame, s, shape, *, now_ns=None):
-        self.mode = arc_idx
-        ph = next(step_phases)
-        self.last_diagnostic = {
-            "family": "arc",
-            "family_mass": 0.99,
-            "mode_mass": 0.99,
-            "event_center_ms": 160.0,
-            "motion_range": 0.05,
-            "motion_minimum": 0.008,
-            "used_current_observation": True,
-            "fsm_state": "READY_GROUNDED",
-        }
-        return BoxDecision(
-            ph >= 0.15,
-            "repair_window_supported" if ph >= 0.15 else "repair_window_not_supported",
-            capture_ns=s,
-            valid_until_ns=None,
-            ready=True,
-            mode="arc",
-            phase=ph,
-            frequency_hz=1.30,
-            observation_quality="visible",
-        )
-
-    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_arc_moderate_brake)
-    pol.armed = True
     obs = Observation(
         features=np.array(tpl[18], float),
         valid=np.ones(4, bool),
@@ -320,14 +286,94 @@ def test_v02_high_ec_arc_braking_hold_and_stable_hold_ms(monkeypatch):
         detections=np.empty((0, 6), np.float32),
         timings_ms={},
     )
-    t = stamp + 6 * 17_000_000
-    for _ in range(5):
-        d = pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000)
-        t += 17_000_000
-    assert d.jump is False
-    assert d.reason == "v02_arc_braking_hold"
 
-    # Part 2: Elevated k_freq (~1.05 Hz) must not collapse floor hold_ms below full 25ms when d.frequency_hz=0.70 Hz
+    # Part 1: Strict 1-frame arc_teleport_hold blocks 390ms -> 160ms jump, then permits genuine 160ms -> 142ms next frame
+    seq = iter(
+        [
+            (False, "repair_window_not_supported", 390.0, 0.90),
+            (True, "repair_window_supported", 160.0, 0.90),
+            (True, "repair_window_supported", 142.0, 0.90),
+        ]
+    )
+
+    def fake_arc_seq(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        jmp, rsn, ec, fq = next(seq)
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": ec,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+        }
+        return BoxDecision(
+            jmp,
+            rsn,
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=0.18 if ec < 200 else 0.95,
+            frequency_hz=fq,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_arc_seq)
+    pol.armed = True
+    d0 = pol.observe(obs, stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert d0.jump is False
+    d1 = pol.observe(obs, stamp + 17_000_000, (540, 960), now_ns=stamp + 22_000_000)
+    assert d1.jump is False and d1.reason == "v02_arc_teleport_hold"
+    d2 = pol.observe(obs, stamp + 34_000_000, (540, 960), now_ns=stamp + 39_000_000)
+    assert d2.jump is True and d2.reason == "repair_window_supported"
+
+    # Part 2: Unified arc_braking_hold also catches arc_reservation_due during braking (f_inst < 0.82 * fq)
+    pol.reset()
+    pol.armed = True
+    pol.kalman.reset()
+    for k in range(6):
+        pol.kalman.step(stamp + k * 17_000_000, "arc", 0.02 + k * 0.014, 1.30, True)
+
+    step_phases = iter([0.066, 0.08, 0.094, 0.108, 0.122, 0.145])
+
+    def fake_arc_res_brake(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        ph = next(step_phases)
+        is_res = ph >= 0.14
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 150.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": not is_res,
+            "fsm_state": "READY_GROUNDED",
+        }
+        return BoxDecision(
+            is_res,
+            "arc_reservation_due" if is_res else "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=ph,
+            frequency_hz=1.30,
+            observation_quality="visible" if not is_res else "unobserved",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_arc_res_brake)
+    t = stamp + 6 * 17_000_000
+    for _ in range(6):
+        db = pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000)
+        t += 17_000_000
+    assert db.jump is False
+    assert db.reason == "v02_arc_braking_hold"
+
+    # Part 3: Elevated k_freq (~1.05 Hz) must not collapse floor hold_ms below full 25ms when d.frequency_hz=0.70 Hz
     pol.kalman.freq_hz = 1.05
     pol.last_diagnostic["family"] = "floor"
 

@@ -60,7 +60,6 @@ class RepairPhasePolicy:
         self.family_indices={f:np.array([i for i,x in enumerate(self.families) if x==f]) for f in set(self.families)}
         self.passage_distance=np.array([np.min((e[:,None]-self.grid[None,:])%1,axis=0) for e in self.events])
         self.floor_phase_gate_cycles=None
-        self.arc_phase_gate_cycles=None
         self.actor=FullFramePlayer(config);self.reset()
 
     @property
@@ -68,12 +67,12 @@ class RepairPhasePolicy:
     def _clear_belief(self):
         self.weights=np.full((self.m,self.n),1/(self.m*self.n));self.frequency=self.initial_frequency.copy()
         self.mode=None;self.phase=None;self.last_good=None;self.motion=deque(maxlen=40);self.phase_history=deque(maxlen=20);self.guard_previous=None;self.passage_seen=False
-        self._last_floor_lock=None;self._last_arc_lock=None
+        self._last_floor_lock=None
     def reset(self):
         self._clear_belief();self.actor.reset();self.last_ns=None;self.last_down=None;self.armed=True;self.recovery_until=0;self.last_diagnostic={}
     def mark_loss(self,stamp):
         self.actor.reset();self.recovery_until=int(stamp)+600_000_000
-        self._last_floor_lock=None;self._last_arc_lock=None
+        self._last_floor_lock=None
     def invalidate_observation(self):self._clear_belief();self.last_ns=None
     def commit_jump(self,stamp):
         self.actor.commit_jump(stamp);self.last_down=int(stamp);self.armed=False;self.passage_seen=False
@@ -148,7 +147,6 @@ class RepairPhasePolicy:
                     velocity=np.minimum(((expected-observed)/noise)**2,25);velocity[:,:,~known]=0
                     cost+=.35*velocity.sum(2)/max(1,int(known.sum()))
             likelihood=np.exp(-.5*np.minimum(cost,100))
-            modified=None
             fgate=getattr(self,'floor_phase_gate_cycles',None)
             flock=getattr(self,'_last_floor_lock',None)
             if fgate is not None and flock is not None:
@@ -160,24 +158,8 @@ class RepairPhasePolicy:
                     dist=np.abs(((self.grid-pred_p+0.5)%1.0)-0.5)
                     inside=dist<=eff_g
                     if float(likelihood[fl_mode,inside].max())>1e-8:
-                        if modified is None:modified=likelihood.copy()
-                        modified[fl_mode,~inside]*=1e-4
-            agate=getattr(self,'arc_phase_gate_cycles',None)
-            alock=getattr(self,'_last_arc_lock',None)
-            if agate is not None and alock is not None:
-                al_ns,al_dist,al_freq=alock
-                age_s=(stamp-al_ns)/1e9
-                if 0.0<=age_s<=0.25:
-                    pred_d=(al_dist-al_freq*age_s)%1.0
-                    eff_g=min(0.18,float(agate)+0.35*age_s)
-                    for m_idx in self.family_indices.get('arc',()):
-                        dist=np.abs(((self.passage_distance[m_idx]-pred_d+0.5)%1.0)-0.5)
-                        inside=dist<=eff_g
-                        if float(likelihood[m_idx,inside].max())>1e-8:
-                            if modified is None:modified=likelihood.copy()
-                            modified[m_idx,~inside]*=1e-4
-            if modified is not None:
-                likelihood=modified
+                        likelihood=likelihood.copy()
+                        likelihood[fl_mode,~inside]*=1e-4
             weights=self.weights*likelihood
             if weights.sum()<1e-25:weights=likelihood+1e-25
             self.weights=weights/weights.sum();self.last_good=stamp
@@ -200,11 +182,8 @@ class RepairPhasePolicy:
                             if i!=mode:self.frequency[i]=self.initial_frequency[i]*scale
         self.mode=mode;self.phase=phase;family=self.families[mode];indices=self.family_indices[family]
         family_mass=float(self.weights[indices].sum())
-        if used and family_mass>=0.80:
-            if family=='floor':
-                self._last_floor_lock=(stamp,mode,phase,float(self.frequency[mode]))
-            elif family=='arc':
-                self._last_arc_lock=(stamp,float((self.events[mode][0]-phase)%1.0),float(self.frequency[mode]))
+        if used and family_mass>=0.80 and family=='floor':
+            self._last_floor_lock=(stamp,mode,phase,float(self.frequency[mode]))
         prob=self.weights[indices].ravel()/max(family_mass,1e-20)
         times=(self.passage_distance[indices]/self.frequency[indices,None]).ravel();order=np.argsort(times);cdf=np.cumsum(prob[order])
         def q(value):return float(times[order[min(len(order)-1,int(np.searchsorted(cdf,value)))]])
