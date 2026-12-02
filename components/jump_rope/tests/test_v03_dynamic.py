@@ -409,3 +409,141 @@ def test_adaptive_freq_ignores_deceleration_pause():
 
     # Asymmetric adaptive_freq must behave identically on slowdowns (not lag behind baseline)
     assert v03_pol.frequency[floor_idx] == pytest.approx(base_pol.frequency[floor_idx], abs=1e-6)
+
+
+def test_v031_mode_flip_rescue_guards_stall_and_braking_and_vfx_is_passive(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    assert pol.adaptive_freq is False
+    assert pol.adaptive_guard is True
+
+    arc_idx = pol.names.index("arc")
+    arc_alt_idx = pol.names.index("arc_alternate")
+    tpl = pol.templates[arc_idx]
+    stamp = 1_000_000_000
+    obs = Observation(
+        features=np.array(tpl[18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+
+    ev_alt = float(pol.events[arc_alt_idx][0])
+    for k in range(8):
+        pol.kalman.step(
+            stamp + k * 17_000_000,
+            "arc_alternate",
+            (ev_alt - 0.35 + k * 1.60 * 0.017) % 1.0,
+            1.60,
+            True,
+            family="arc",
+            event_phase=ev_alt,
+        )
+
+    # 1) Top-of-arc stall (ec_now=189 < 240ms) must NOT trigger mode_flip_rescue
+    def fake_stall_flip(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 189.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+            "features": [0.22, 0.40, 0.20, 0.80],
+        }
+        return BoxDecision(
+            False,
+            "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=0.05,
+            frequency_hz=1.51,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_stall_flip)
+    pol.armed = True
+    t1 = stamp + 8 * 17_000_000
+    d_stall = pol.observe(obs, t1, (540, 960), now_ns=t1 + 5_000_000)
+    assert d_stall.jump is False
+
+    # 2) Active braking (f_inst < 0.82 * k_freq) must NOT trigger mode_flip_rescue even if ec >= 240ms
+    pol._phase_ring.clear()
+    for i, ph in enumerate((0.02, 0.032, 0.044, 0.056, 0.068)):
+        pol._phase_ring.append((t1 + i * 17_000_000, "arc", ph))  # ~0.71 Hz << 0.82 * 1.59
+
+    def fake_braking_flip(self, frame, s, shape, *, now_ns=None):
+        self.mode = arc_idx
+        self.last_diagnostic = {
+            "family": "arc",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 280.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.008,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+            "features": [0.22, 0.40, 0.20, 0.80],
+        }
+        return BoxDecision(
+            False,
+            "repair_window_not_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="arc",
+            phase=0.08,  # slow step -> f_inst stays < 0.82 * k_freq
+            frequency_hz=1.59,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_braking_flip)
+    t2 = t1 + 5 * 17_000_000
+    pol.kalman.rejected_streak = 1
+    pol.kalman.freq_hz = 1.60
+    pol.kalman.phase = float(pol.events[arc_idx][0]) - 0.16
+    pol.kalman.last_ns = t2 - 17_000_000
+    d_brk = pol.observe(obs, t2, (540, 960), now_ns=t2 + 5_000_000)
+    assert d_brk.jump is False
+
+    # 3) Passive VFX telemetry: red_fire=True logged in diag, does NOT emit 55ms hold on floor jump
+    pol.set_turner_vfx(TurnerVfxState(red_fire=True, blue_wind=False, red_score=0.06, side="right"))
+    floor_idx = pol.names.index("floor")
+
+    def fake_floor_go(self, frame, s, shape, *, now_ns=None):
+        self.mode = floor_idx
+        self.last_diagnostic = {
+            "family": "floor",
+            "family_mass": 0.99,
+            "mode_mass": 0.99,
+            "event_center_ms": 240.0,
+            "motion_range": 0.05,
+            "motion_minimum": 0.0035,
+            "used_current_observation": True,
+            "fsm_state": "READY_GROUNDED",
+            "features": [0.55, 0.70, 0.20, 0.80],
+        }
+        return BoxDecision(
+            True,
+            "repair_window_supported",
+            capture_ns=s,
+            valid_until_ns=None,
+            ready=True,
+            mode="floor",
+            phase=0.58,
+            frequency_hz=0.72,
+            observation_quality="visible",
+        )
+
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", fake_floor_go)
+    d_fl = pol.observe(obs, t2 + 17_000_000, (540, 960), now_ns=t2 + 22_000_000)
+    assert d_fl.jump is True
+    assert d_fl.hold_ms == 25.0
+    assert pol.last_diagnostic["turner_vfx_red_fire"] is True

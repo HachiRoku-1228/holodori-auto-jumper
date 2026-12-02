@@ -148,23 +148,14 @@ class AlphaBetaPhaseTracker:
             return self.phase, self.freq_hz
 
         self.rejected_streak = 0
-        if residual >= 0.015:
-            self._signed_res_streak = self._signed_res_streak + 1 if self._signed_res_streak > 0 else 1
-        elif residual <= -0.015:
-            self._signed_res_streak = self._signed_res_streak - 1 if self._signed_res_streak < 0 else -1
-        else:
-            self._signed_res_streak = 0
-
-        fast_omega = abs(self._signed_res_streak) >= (2 if accel_hint else 3)
-        eff_beta = min(0.22, self.beta * 2.5) if fast_omega else self.beta
+        self._signed_res_streak = 0
         self.phase = (pred_phase + self.alpha * residual) % 1.0
         if dt >= 0.004:
-            omega_corr = max(-0.25, min(0.25, (eff_beta / dt) * residual))
+            omega_corr = max(-0.25, min(0.25, (self.beta / dt) * residual))
             new_freq = max(0.25, min(3.5, self.freq_hz + omega_corr))
             # Gently anchor to template-estimated frequency when available
             if obs_freq_hz and obs_freq_hz > 0:
-                anchor_w = 0.10 if fast_omega else 0.15
-                new_freq = (1.0 - anchor_w) * new_freq + anchor_w * float(obs_freq_hz)
+                new_freq = 0.85 * new_freq + 0.15 * float(obs_freq_hz)
             self.freq_hz = new_freq
         self.good_updates += 1
         return self.phase, self.freq_hz
@@ -186,7 +177,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         self._turner_vfx = None
         self._prev_arc_unobserved = False
         super().__init__(name, config, max_occlusion_carry_ms=220.0, **kwargs)
-        self.adaptive_freq = True
+        self.adaptive_freq = False
         self.adaptive_guard = True
 
     def set_turner_vfx(self, vfx) -> None:
@@ -253,7 +244,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             reliable,
             family=family,
             event_phase=ev_phase,
-            accel_hint=bool(getattr(self, "_vfx_accel_hint", False)),
+            accel_hint=False,
         )
         k_tte_ms = None
         if self.mode is not None and k_phase is not None:
@@ -336,13 +327,8 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and diag.get("family_mass", 0.0) >= 0.90
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
         ):
-            accel_active = bool(getattr(self, "_vfx_accel_hint", False)) or (
-                f_inst is not None and (d.frequency_hz or 0.0) > 0 and f_inst >= 1.25 * float(d.frequency_hz)
-            )
-            max_ec = 410.0 if accel_active else 385.0
-            max_ktte = 315.0 if accel_active else 290.0
             ec_val = diag.get("event_center_ms")
-            if ec_val is not None and 268.95 < ec_val <= max_ec and 110.0 <= k_tte_ms <= max_ktte:
+            if ec_val is not None and 268.95 < ec_val <= 385.0 and 110.0 <= k_tte_ms <= 290.0:
                 diag["v02_kalman_half_b_accel"] = True
                 d = replace(d, jump=True, reason="v02_kalman_half_b_accel")
 
@@ -369,7 +355,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             if 40.0 <= k_tte_ms <= lead_ms:
                 d = replace(d, jump=True, reason="v02_kalman_occlusion_carry")
 
-        # V0.3 mode-flip rescue: when arc <-> arc_alternate flips backward cleanly, trust continuous Kalman phase
+        # V0.3.1 tightened mode-flip rescue: guard against top-of-arc braking stalls (ec < 240 or f_inst < 0.82*k_freq)
         if (
             not d.jump
             and d.reason in ("repair_window_not_supported", "no_supported_observation")
@@ -385,7 +371,14 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
         ):
             lead_ms = speed_lead_ms(self.config["arc_lead_ms"], float(k_freq), "arc", self.config)
-            if ec_now is not None and ec_now > lead_ms + 40.0 and 40.0 <= k_tte_ms <= lead_ms:
+            arc_braking = f_inst is not None and f_inst < 0.82 * float(k_freq)
+            if (
+                not arc_braking
+                and ec_now is not None
+                and ec_now >= 240.0
+                and ec_now > lead_ms + 40.0
+                and 40.0 <= k_tte_ms <= lead_ms
+            ):
                 diag["v02_kalman_mode_flip_rescue"] = True
                 d = replace(d, jump=True, reason="v02_kalman_mode_flip_rescue")
 
@@ -413,7 +406,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
 
         red_fire = bool(getattr(self, "_vfx_brake_hint", False))
         blue_wind = bool(getattr(self, "_vfx_accel_hint", False))
-        hold_ms = compute_hold_ms(d.frequency_hz or k_freq, family, self.config, red_fire=red_fire, blue_wind=blue_wind)
+        hold_ms = compute_hold_ms(d.frequency_hz or k_freq, family, self.config)
         diag["recommended_hold_ms"] = hold_ms
         diag["turner_vfx_red_fire"] = red_fire
         diag["turner_vfx_blue_wind"] = blue_wind

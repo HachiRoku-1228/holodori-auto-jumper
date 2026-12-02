@@ -2,7 +2,14 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.3 (Default Policy — Offline 62-Round Verified)
+### V0.3.1 (Default Policy — Offline 72-Round Verified Clean Stabilization)
+- **Clean anti-overfit rollback & guard hardening (`components/jump_rope/controller/kalman_phase.py`):**
+  - Set `V02KalmanPolicy.adaptive_freq = False`, reverted the `2.5x` Kalman `beta` boost & `410/315 ms` `v02_kalman_half_b_accel` expansion, and reverted active `hold_ms` VFX overrides (keeping `compute_hold_ms` at proven `14–25 ms` baseline and `TurnerVfxDetector` in passive telemetry mode) after Phase B.7 (`diag_23/24`) proved `red_fire`/`blue_wind` are persistent multi-second Slow/Turbo mode auras (`<= 7.5s`).
+  - Tightened `v02_kalman_mode_flip_rescue` to require `ec_now >= 240.0 ms` and non-braking (`not (f_inst < 0.82 * k_freq)`), preventing top-of-arc stall misfires (`515102 F2`).
+  - Retained all proven V0.3 gains: `adaptive_guard=True` (`0` `same_passage_already_pressed` locks), seamless same-family `arc <-> arc_alternate` Kalman continuity + `0.12` flip gate + `±0.25 Hz` step clamp, `300 ms` fast-`arc` occlusion carry, and deep-drop `v02_arc_teleport_hold` exemption.
+- **Verification:** Added regression unit tests in `components/jump_rope/tests/test_v03_dynamic.py` (**`308 passed, 2 skipped, 32 deselected`**) and verified across **72 rounds (`diag_04..diag_24`)** via `tools/replay_ab.py` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 64->16`, `floor_tp: 1221->21`, `min_match=92.4%`, `max_cpu95=2.06ms`).
+
+### V0.3 (`ba004df` — Phase B.7 Live: Kanade Mean `235.0`, Roboco Mean `272.3`; Partial Rollback in V0.3.1)
 - **Turner VFX dynamic perception (`components/jump_rope/turner_vfx.py`, wired in `jump_rope_bot.py` & `tools/replay_ab.py`):**
   - Added lightweight (`~0.50 ms/frame` CPU) dual-ROI HSV/BGR detector (`TurnerVfxDetector`, 2-frame confirm + `850 ms` latch, curry-bowl rejection) logging `turner_vfx` per-frame telemetry (`red_fire` brake cue, `blue_wind` accel cue).
   - Raised `Pulse.press` upper clamp in `components/jump_rope/input_pulse.py` from `45.0` to `65.0 ms` and updated `compute_hold_ms` (`kalman_phase.py`) to emit `55.0 ms` high jumps on `red_fire` (`floor < 0.90 Hz` or `arc < 1.15 Hz`) and `-3.0 ms` trim on fast `blue_wind` (`< 950 ms` interval).
