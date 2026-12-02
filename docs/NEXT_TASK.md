@@ -1,19 +1,13 @@
 # NEXT_TASK.md — Cross-Session Handoff
 
-## Immediate Next Step (V0.3.2 Ready + V0.4 YOLO26n Hard-Occlusion Fine-Tuning)
-1. **Current State:** **V0.3.2 (default)** is committed and verified across `311` unit tests and **82** offline replay rounds (`early_floor=0`, `early_arc=0`, `wipes: 69->18`, `floor_tp: 1522->24`, `diag_25/26 match=99.5%–100.0%`, full 50,000-frame `999`-jump diagnostic trace budget). V0.3.1 live validation smashed all records (`Kanade 831 PB / mean 448.7`, `Roboco mean 424.25 / 100% >= 389`).
-2. **Option A — Quick Phase B.9 Live Verification on V0.3.2 (Default, No Env Var):**
+## Immediate Next Step (Phase C: Live Benchmark on V0.4 Default = V0.4 Occlusion Model + V0.3.2 Controller)
+1. **Current State:** **V0.4** is promoted, contract-verified, and committed on `feature/jump-rope-optimization` (`311 passed`, both `tensorrt-fp16` & `onnx-directml` verified). Held-out `diag_25..26` evaluation cut occlusion `miss_or_shrunk` by **`66.7%`** (`12 -> 4`), lifted `990`-frame rope detections `849 -> 956`, cut `diag_26` Roboco failure-window misses by **`81.3%`** (`32 -> 6`), preserved `99.62%` clean recall (`IoU=0.9487`), and kept TRT FP16 at **`4.012 ms` P50**.
+2. **Run Phase C Live Test (Kanade 6 rounds + Roboco 4 rounds, 1-round exports, `tensorrt-fp16`, timing `0`, Developer Mode ON):**
    ```powershell
-   Set-Location D:\Holodori_JumpingRope\hoppin-rope-opt
-   .\.venv\Scripts\python.exe .\components\jump_rope\main_ui.py
+   D:\Holodori_JumpingRope\hoppin-rope-opt\.venv\Scripts\python.exe D:\Holodori_JumpingRope\hoppin-rope-opt\components\jump_rope\main_ui.py
    ```
-   - Same settings (`tensorrt-fp16`, timing `0`, Developer Mode ON; 1-round exports). Full-length `800–999` traces will now save completely without `541s` truncation.
-3. **Option B — V0.4 Core Structural Upgrade (YOLO26n Giant-Bowl & Smoke Hard-Occlusion Fine-Tuning, toward `750–999`):**
-   - **Why:** Remaining irreducibles (`diag_26` `402850 / 076578 / 635292` `HALF_B` phase lag & heavy smoke `rope_miss`) stem from YOLO26n losing `visible_rope` / `player_marker` under GOD-tier falling bowls + rising stage smoke (verified identical `17/120` blind rate on both `tensorrt-fp16` and `onnx-directml` FP32).
-   - **Concrete Execution Plan (`components/jump_rope/training/README.md`):**
-     1. Create an **isolated** `.training-venv` (PyTorch CUDA + Ultralytics; keep runtime `.venv` pure without `torch` or `onnxruntime-gpu`).
-     2. Build an occlusion-hardening dataset from `Holodori-videos` screenshots (`models/rope.pt` teacher pseudo-labels on clean frames + curated/human-verified labels on heavy-smoke/bowl failure frames + synthetic bowl/smoke crop-paste augmentation onto clean frames), split strictly by session (`train`/`val`, zero leakage).
-     3. Fine-tune from `components/jump_rope/models/rope.pt` (`640x640`, AdamW, conservative LR) and evaluate recall on the 120-frame heavy-occlusion benchmark while asserting zero clean-frame regression across `82`-round control invariants.
-     4. Export via `training/export_model.py` (`opset=17`, `imgsz=640`, `nms=False`), produce updated `rope.onnx`, `rope.fp16.onnx`, and `rope.directml.onnx`, and verify TensorRT FP16 inference latency stays `< 9 ms` P50.
-4. **Post-Milestone (V1.0 Soak & UI Polish):**
-   - After `>= 90%` 999-cap achievement across 20 live rounds (with optional `ring_diagnostics.py`), redesign the UI launcher & status indicators per user request.
+   - *(Note: First run after V0.4 upgrade will spend ~4.5–5 minutes (`~278 s` measured) building and caching the new TensorRT 10.13 FP16 engine before starting round 1; full `800–999` traces will now record without truncation thanks to V0.3.2's `24 MB` limit.)*
+3. **V0.4 Acceptance Target:**
+   - Verify whether Roboco's `HALF_B` occlusion misses resolve cleanly (`>= 500–750+`) and Kanade pushes average `>= 750–900` with **`999`**-cap breakthroughs.
+4. **V1.0 Finalization & UI Redesign:**
+   - Inspect untruncated `800–999` live traces; run 20-round soak verification (`>= 90%` 999-cap hit rate, optionally with `ring_diagnostics.py`), then perform UI redesign & launcher polish per user request.

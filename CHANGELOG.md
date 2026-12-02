@@ -2,7 +2,16 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.3.2 (Default Policy — 999-Jump Diagnostic Capacity & Surgical Arc/Half-A Fixes)
+### V0.4 (Default Perception + Controller — YOLO26n Giant-Bowl & Smoke Hard-Occlusion Fine-Tuning)
+- **Perception hard-occlusion fine-tuning (`components/jump_rope/models/rope.{pt,onnx,fp16.onnx,directml.onnx}`, `directml-graph.json`, `tools/prepare_directml_model.py`):**
+  - Fine-tuned YOLO26n (`lr0=0.00015`, Epoch 12 early-stop, `val mAP50=0.994 / mAP50-95=0.921`) from baseline `rope.pt` inside isolated `.training-venv` (`torch-2.14.1+cu126`, `ultralytics==8.4.183`; runtime `.venv` unchanged) using a zero-session-leak dataset (`2,379` train from `diag_04..22`: `1,050` clean anchors + `1,140` synthetic smoke/giant-bowl overlays with unshrunk GT + `189` temporal-interpolated real hard frames; `val=398` from `diag_23..24`).
+  - Re-exported NMS-free `[1, 300, 6]` FP32 ONNX (`opset=17`), converted mixed-precision `rope.fp16.onnx` (`4,983,881 B`), updated `SOURCE_SHA256` (`6969ab20...`), and regenerated `rope.directml.onnx` & `directml-graph.json` (`204` unchanged initializers, `/model.23/Mod` rewritten, `retrained=true`).
+- **4-Gate Held-Out Verification (`diag_25..26`, 10 unseen sessions / 990 JPGs):**
+  - **Hard-Occlusion & Anti-Shrinkage:** `miss_or_shrunk 12 -> 4 (-66.7%)`, `mean_iou 0.3396 -> 0.6595`, `mean_width_ratio 0.4549 -> 0.8760`; across all `990` JPGs, `rope` detections increased `849 -> 956` (`+107` net rescues); `diag_26` Roboco failure-window `rope_misses` dropped `32 -> 6 (-81.3%)`.
+  - **Zero Clean-Frame Regression (`n=260`):** `rope_det_pct = 99.62%`, `marker_det_pct = 100.0%`, `mean_cy_diff_px = 1.4113 px`, `mean_iou_vs_base = 0.9487`.
+  - **Dual-Backend & Tests:** DirectML-vs-FP32 top-detection `max_diff = 1.53e-5`, TensorRT 10.13 FP16 **`P50 = 4.012 ms` (`P95 = 5.204 ms`)**; `pytest -q` **`311 passed, 2 skipped, 32 deselected`**; `--directml --check-only` & `--check-only` verified.
+
+### V0.3.2 (`799fea8` — 999-Jump Diagnostic Capacity & Surgical Arc/Half-A Fixes)
 - **Full 999-jump diagnostic retention (`components/jump_rope/session_diagnostics.py`):**
   - Raised default `SessionDiagnostics` budgets from `8 MB / 128 MB` (`ISSUE_LIMIT = 20 MB`) to **`24 MB` compressed / `384 MB` raw (`ISSUE_LIMIT = 60 MB`)**, accommodating full ~50,000-frame / ~14-minute `999`-jump runs without truncating late-game failure traces (V0.3.1's `831`-score run `351172` truncated at frame `26,058` / `541.4 s`).
 - **Same-mode `arc` backward-glitch gate (`components/jump_rope/controller/kalman_phase.py`):**

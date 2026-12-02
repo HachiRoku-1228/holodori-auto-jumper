@@ -4,7 +4,7 @@ from pathlib import Path
 import onnx
 from onnx import helper,TensorProto,numpy_helper
 
-SOURCE_SHA256='c8328f3a16153d5c98540f2df7cd635a3b4dabbce8d2b2b9133cf14f26d732ec'
+SOURCE_SHA256='6969ab20947c073d0f0a75ce6477b75ad16f954f23b8f1954d2af5bc6cda6275'
 
 
 def prepare(root):
@@ -38,7 +38,7 @@ def prepare(root):
     onnx.checker.check_model(model);onnx.save(model,str(target))
     receipt=dict(source_sha256=SOURCE_SHA256,target_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
                  unchanged_initializers=len(original),all_initializer_bytes_equal=True,replaced_nodes=changes,
-                 integer_input_bound=[0,16799],divisor=2,retrained=False)
+                 integer_input_bound=[0,16799],divisor=2,retrained=True)
     (root/'models/directml-graph.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
     return receipt
 
