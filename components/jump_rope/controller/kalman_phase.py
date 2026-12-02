@@ -133,7 +133,8 @@ class AlphaBetaPhaseTracker:
 
         residual = ((float(obs_phase) - pred_phase + 0.5) % 1.0) - 0.5
         gate = min(self.gate_cycles, 0.12) if same_family_switch else self.gate_cycles
-        if abs(residual) > gate:
+        backward_arc_glitch = self.family == "arc" and residual < -0.11
+        if abs(residual) > gate or backward_arc_glitch:
             self.rejected_streak += 1
             self._signed_res_streak = 0
             if self.rejected_streak < 4:

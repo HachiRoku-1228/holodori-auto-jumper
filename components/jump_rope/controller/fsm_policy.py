@@ -284,7 +284,20 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             and family in ("floor", "arc")
         ):
             lower_ms = diag.get("trigger_lower_ms", 40.0)
-            min_rescue_ms = self.floor_late_rescue_min_ms if family == "floor" else self.late_rescue_min_ms
+            is_floor_half_a = (
+                family == "floor"
+                and d.phase is not None
+                and (float(d.phase) < 0.35 or float(d.phase) >= 0.85)
+                and fmass >= 0.85
+            )
+            if family == "floor":
+                min_rescue_ms = (
+                    min(self.floor_late_rescue_min_ms, 80.0)
+                    if is_floor_half_a
+                    else self.floor_late_rescue_min_ms
+                )
+            else:
+                min_rescue_ms = self.late_rescue_min_ms
             if ec is not None and min_rescue_ms <= ec < lower_ms:
                 diag["v01_late_rescue"] = True
                 return replace(d, jump=True, reason="v01_late_rescue")

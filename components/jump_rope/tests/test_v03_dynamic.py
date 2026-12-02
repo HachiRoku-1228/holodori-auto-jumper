@@ -17,7 +17,9 @@ from controller.decision import BoxDecision
 from controller.fsm_policy import OptimizedJumpPolicy
 from controller.kalman_phase import AlphaBetaPhaseTracker, V02KalmanPolicy, compute_hold_ms
 from controller.phase import RepairPhasePolicy
+from controller.policy import ArcCarryPolicy
 from detector import Observation
+import session_diagnostics as sd
 from timing_control import control_config
 from turner_vfx import LEFT_TURNER_ROI, RIGHT_TURNER_ROI, TurnerVfxDetector, TurnerVfxState
 
@@ -547,3 +549,122 @@ def test_v031_mode_flip_rescue_guards_stall_and_braking_and_vfx_is_passive(monke
     assert d_fl.jump is True
     assert d_fl.hold_ms == 25.0
     assert pol.last_diagnostic["turner_vfx_red_fire"] is True
+
+
+def test_v032_session_diagnostics_budgets_cover_full_999_run(tmp_path):
+    assert sd.ISSUE_LIMIT == 60 * 1024**2
+    diag = sd.SessionDiagnostics(tmp_path / "diag_budget")
+    try:
+        assert diag.trace_limit == 24 * 1024**2
+        assert diag.raw_trace_limit == 384 * 1024**2
+        assert diag.critical_limit == 2 * 1024**2
+        assert diag.image_limit == 8 * 1024**2
+    finally:
+        diag.close(stop_reason="test")
+
+
+def test_v032_kalman_rejects_same_mode_arc_backward_glitch_and_keeps_forward_accel():
+    tracker = AlphaBetaPhaseTracker()
+    ev_alt = 0.33571918629588415
+    freq = 1.66
+    stamp = 1_000_000_000
+    for k in range(8):
+        ph = (0.75 + k * freq * 0.017) % 1.0
+        tracker.step(
+            stamp + k * 17_000_000,
+            "arc_alternate",
+            ph,
+            freq,
+            True,
+            family="arc",
+            event_phase=ev_alt,
+        )
+    assert tracker.good_updates == 8
+    f_before = tracker.freq_hz
+
+    # Same-mode backward glitch (-0.175 cycles) < -0.11 must be rejected even though abs(residual) < 0.18
+    t_glitch = stamp + 8 * 17_000_000
+    pred_glitch = (tracker.phase + tracker.freq_hz * 0.017) % 1.0
+    p_after, f_after = tracker.step(
+        t_glitch,
+        "arc_alternate",
+        (pred_glitch - 0.175) % 1.0,
+        freq,
+        True,
+        family="arc",
+        event_phase=ev_alt,
+    )
+    assert tracker.rejected_streak == 1
+    assert f_after == pytest.approx(f_before, abs=1e-6)
+    assert abs(((p_after - pred_glitch + 0.5) % 1.0) - 0.5) < 1e-6
+
+    # Forward acceleration residual (+0.14 cycles <= 0.18 gate) must still be accepted
+    t_fwd = t_glitch + 17_000_000
+    pred_fwd = (p_after + f_after * 0.017) % 1.0
+    p_fwd, f_fwd = tracker.step(
+        t_fwd,
+        "arc_alternate",
+        (pred_fwd + 0.14) % 1.0,
+        1.75,
+        True,
+        family="arc",
+        event_phase=ev_alt,
+    )
+    assert tracker.rejected_streak == 0
+    assert f_fwd > f_after
+
+
+def test_v032_floor_half_a_allows_80ms_late_rescue_while_half_b_stays_110ms(monkeypatch):
+    cfg = control_config(0.5)
+    pol = OptimizedJumpPolicy("jump-rope", cfg)
+    floor_idx = pol.names.index("floor")
+    obs = Observation(
+        features=np.array(pol.templates[floor_idx][10], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 295.0, 760.0, 340.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+    pol.actor.ground = 0.42
+    pol.actor.player_state = "grounded"
+
+    def make_fake_observe(phase_val: float, ec_ms: float):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = floor_idx
+            self.last_diagnostic = {
+                "family": "floor",
+                "family_mass": 0.90,
+                "mode_mass": 0.90,
+                "event_center_ms": ec_ms,
+                "trigger_lower_ms": 140.0,
+                "motion_range": 0.05,
+                "motion_minimum": 0.0035,
+                "used_current_observation": True,
+                "features": [0.55, 0.70, 0.20, 0.80],
+            }
+            return BoxDecision(
+                False,
+                "repair_window_not_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="floor",
+                phase=phase_val,
+                frequency_hz=0.60,
+                observation_quality="visible",
+            )
+        return _fake
+
+    stamp = 1_000_000_000
+    # HALF_B (phase=0.65) at ec=95ms < 110ms stays blocked
+    monkeypatch.setattr(ArcCarryPolicy, "observe", make_fake_observe(0.65, 95.0))
+    d_b = pol.observe(obs, stamp, (540, 960), now_ns=stamp + 5_000_000)
+    assert d_b.jump is False
+
+    # HALF_A (phase=0.20) at ec=95ms >= 80ms rescues cleanly
+    monkeypatch.setattr(ArcCarryPolicy, "observe", make_fake_observe(0.20, 95.0))
+    d_a = pol.observe(obs, stamp + 17_000_000, (540, 960), now_ns=stamp + 22_000_000)
+    assert d_a.jump is True
+    assert d_a.reason == "v01_late_rescue"

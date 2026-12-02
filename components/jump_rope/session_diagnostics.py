@@ -17,7 +17,7 @@ import time
 import zipfile
 import zlib
 
-ISSUE_LIMIT = 20 * 1024**2
+ISSUE_LIMIT = 60 * 1024**2
 
 
 def safe_value(value):
@@ -58,7 +58,7 @@ class DiagnosticLogHandler(logging.Handler):
 
 class SessionDiagnostics:
     def __init__(self, directory, metadata=None, *, system=None,
-                 trace_limit=8*1024**2, raw_trace_limit=128*1024**2,
+                 trace_limit=24*1024**2, raw_trace_limit=384*1024**2,
                  critical_limit=2*1024**2, image_limit=8*1024**2):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)

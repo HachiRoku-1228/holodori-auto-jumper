@@ -2,7 +2,16 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.3.1 (Default Policy — Offline 72-Round Verified Clean Stabilization)
+### V0.3.2 (Default Policy — 999-Jump Diagnostic Capacity & Surgical Arc/Half-A Fixes)
+- **Full 999-jump diagnostic retention (`components/jump_rope/session_diagnostics.py`):**
+  - Raised default `SessionDiagnostics` budgets from `8 MB / 128 MB` (`ISSUE_LIMIT = 20 MB`) to **`24 MB` compressed / `384 MB` raw (`ISSUE_LIMIT = 60 MB`)**, accommodating full ~50,000-frame / ~14-minute `999`-jump runs without truncating late-game failure traces (V0.3.1's `831`-score run `351172` truncated at frame `26,058` / `541.4 s`).
+- **Same-mode `arc` backward-glitch gate (`components/jump_rope/controller/kalman_phase.py`):**
+  - Updated `AlphaBetaPhaseTracker.step` to reject single-frame backward phase glitches (`self.family == "arc" and residual < -0.11`) even without a mode switch, preventing spurious `0.97 -> 0.82` phase drops from dragging `kalman_freq_hz` downward (`1.65 -> 1.26 Hz`, rescuing `diag_25/112392 F3` at `dt = -256 ms` via `v02_kalman_occlusion_carry`).
+- **`HALF_A` floor late-rescue relaxation (`components/jump_rope/controller/fsm_policy.py`):**
+  - Allowed `HALF_A` (`family == "floor"`, `phase < 0.35 or >= 0.85`, `family_mass >= 0.85`) `v01_late_rescue` down to `80.0 ms`, while keeping `HALF_B` (`[0.35, 0.85)`) strictly at `110.0 ms` (recovering post-`mode_ambiguous` `HALF_A` drops like `diag_26/698574`, firing `v01_late_rescue` at `ec = 104.9 ms`).
+- **Verification:** Added 3 unit tests in `components/jump_rope/tests/test_v03_dynamic.py` (**`311 passed, 2 skipped, 32 deselected`**) and verified across **all 82 rounds (`diag_04..diag_26`)** via `tools/replay_ab.py` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 69->18 (-73.9%)`, `floor_tp: 1522->24 (-98.4%)`, `min_match=92.4%`, `diag_25/26 match=99.5%–100.0%`).
+
+### V0.3.1 (`3cc2db9` — Phase B.8 Live Breakthrough: Kanade `831` PB / Mean `448.7`, Roboco Mean `424.25` / `100% >= 389`)
 - **Clean anti-overfit rollback & guard hardening (`components/jump_rope/controller/kalman_phase.py`):**
   - Set `V02KalmanPolicy.adaptive_freq = False`, reverted the `2.5x` Kalman `beta` boost & `410/315 ms` `v02_kalman_half_b_accel` expansion, and reverted active `hold_ms` VFX overrides (keeping `compute_hold_ms` at proven `14–25 ms` baseline and `TurnerVfxDetector` in passive telemetry mode) after Phase B.7 (`diag_23/24`) proved `red_fire`/`blue_wind` are persistent multi-second Slow/Turbo mode auras (`<= 7.5s`).
   - Tightened `v02_kalman_mode_flip_rescue` to require `ec_now >= 240.0 ms` and non-braking (`not (f_inst < 0.82 * k_freq)`), preventing top-of-arc stall misfires (`515102 F2`).

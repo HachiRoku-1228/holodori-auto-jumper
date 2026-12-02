@@ -1,15 +1,19 @@
 # NEXT_TASK.md — Cross-Session Handoff
 
-## Immediate Next Step (Phase B.8: Live Validation of V0.3.1 Default)
-1. User runs **6 live rounds (1-round batches)** with **Otonose Kanade** and **4 live rounds (1-round batches)** with **Roboco-san** on **V0.3.1 (default — no env var needed)** using `tensorrt-fp16`, timing `0`, and **Developer Mode ON**.
-2. Launch via PowerShell (not Windows IDLE):
+## Immediate Next Step (V0.3.2 Ready + V0.4 YOLO26n Hard-Occlusion Fine-Tuning)
+1. **Current State:** **V0.3.2 (default)** is committed and verified across `311` unit tests and **82** offline replay rounds (`early_floor=0`, `early_arc=0`, `wipes: 69->18`, `floor_tp: 1522->24`, `diag_25/26 match=99.5%–100.0%`, full 50,000-frame `999`-jump diagnostic trace budget). V0.3.1 live validation smashed all records (`Kanade 831 PB / mean 448.7`, `Roboco mean 424.25 / 100% >= 389`).
+2. **Option A — Quick Phase B.9 Live Verification on V0.3.2 (Default, No Env Var):**
    ```powershell
    Set-Location D:\Holodori_JumpingRope\hoppin-rope-opt
    .\.venv\Scripts\python.exe .\components\jump_rope\main_ui.py
    ```
-3. Verify V0.3.1 rebounds above V0.2.4 (`357.5` Kanade / `342.8` Roboco) cleanly with `0` `55 ms` airtime traps, `0` frequency ratchet spikes, `0` `same_passage_already_pressed` locks (`adaptive_guard`), and intact hyper-speed `arc` mode-flip tracking.
-4. **V0.4+ Next-Iteration Roadmap (toward `750–999`, non-overfitting upgrades):**
-   - **P0 (Perception under GOD-tier Giant Bowl + Dense Smoke):** Collect & pseudo-label hard-occlusion frames from `Holodori-videos`, fine-tune YOLO26n with synthetic bowl/smoke occlusion augmentation, and re-export `rope.fp16.onnx` (`< 9 ms` TensorRT FP16) to eliminate the remaining `17/120` blind dropouts (`977770 F2`, `590842 F2`).
-   - **P1 (Transition-Edge-Only VFX):** If additional speed-transition edge gains are needed, only react to positive **onset edges** of Slow-Mode (`red_fire` `OFF -> ON`), never holding `55 ms` continuously during steady slow play.
-   - **P1 (Long-Run Diagnostics):** Once live mean crosses `550–600`, raise `SessionDiagnostics` budget (`trace_limit` / `ISSUE_LIMIT`) for complete `999`-jump traces, then switch to `ring_diagnostics.py` for V1.0 soak tests.
-   - **P2 (UI Polish):** Redesign UI launcher & status indicators per user request *after* algorithm performance reaches target milestone.
+   - Same settings (`tensorrt-fp16`, timing `0`, Developer Mode ON; 1-round exports). Full-length `800–999` traces will now save completely without `541s` truncation.
+3. **Option B — V0.4 Core Structural Upgrade (YOLO26n Giant-Bowl & Smoke Hard-Occlusion Fine-Tuning, toward `750–999`):**
+   - **Why:** Remaining irreducibles (`diag_26` `402850 / 076578 / 635292` `HALF_B` phase lag & heavy smoke `rope_miss`) stem from YOLO26n losing `visible_rope` / `player_marker` under GOD-tier falling bowls + rising stage smoke (verified identical `17/120` blind rate on both `tensorrt-fp16` and `onnx-directml` FP32).
+   - **Concrete Execution Plan (`components/jump_rope/training/README.md`):**
+     1. Create an **isolated** `.training-venv` (PyTorch CUDA + Ultralytics; keep runtime `.venv` pure without `torch` or `onnxruntime-gpu`).
+     2. Build an occlusion-hardening dataset from `Holodori-videos` screenshots (`models/rope.pt` teacher pseudo-labels on clean frames + curated/human-verified labels on heavy-smoke/bowl failure frames + synthetic bowl/smoke crop-paste augmentation onto clean frames), split strictly by session (`train`/`val`, zero leakage).
+     3. Fine-tune from `components/jump_rope/models/rope.pt` (`640x640`, AdamW, conservative LR) and evaluate recall on the 120-frame heavy-occlusion benchmark while asserting zero clean-frame regression across `82`-round control invariants.
+     4. Export via `training/export_model.py` (`opset=17`, `imgsz=640`, `nms=False`), produce updated `rope.onnx`, `rope.fp16.onnx`, and `rope.directml.onnx`, and verify TensorRT FP16 inference latency stays `< 9 ms` P50.
+4. **Post-Milestone (V1.0 Soak & UI Polish):**
+   - After `>= 90%` 999-cap achievement across 20 live rounds (with optional `ring_diagnostics.py`), redesign the UI launcher & status indicators per user request.
