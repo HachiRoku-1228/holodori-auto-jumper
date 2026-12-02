@@ -10,3 +10,5 @@ accelerators/
 *.engine
 outputs/
 analysis_out/
+.training-venv/
+training-work/
