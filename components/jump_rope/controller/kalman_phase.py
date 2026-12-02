@@ -175,6 +175,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         self.kalman = AlphaBetaPhaseTracker()
         self._phase_ring = deque(maxlen=6)
         self._last_arc_ec: tuple[int, float] | None = None
+        self._last_overhead_hold: tuple[int, float] | None = None
         self._turner_vfx = None
         self._prev_arc_unobserved = False
         super().__init__(name, config, max_occlusion_carry_ms=220.0, **kwargs)
@@ -197,6 +198,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         self.kalman.reset()
         self._phase_ring.clear()
         self._last_arc_ec = None
+        self._last_overhead_hold = None
         self._clear_vfx_state()
 
     def invalidate_observation(self):
@@ -204,6 +206,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         self.kalman.reset()
         self._phase_ring.clear()
         self._last_arc_ec = None
+        self._last_overhead_hold = None
         self._clear_vfx_state()
 
     def mark_loss(self, stamp):
@@ -211,6 +214,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         self.kalman.reset()
         self._phase_ring.clear()
         self._last_arc_ec = None
+        self._last_overhead_hold = None
         self._clear_vfx_state()
 
     def _instantaneous_freq_hz(self, mode: str | None) -> float | None:
@@ -287,25 +291,51 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                 diag["v02_arc_braking_hold"] = True
                 d = replace(d, jump=False, reason="v02_arc_braking_hold")
 
-        # Pure 1-frame continuity confirmation against mirror teleports without altering belief weights.
+        # Continuity and Kalman coherence guard against overhead arc mirror teleports.
         # Do not block deep drops (y_top > 0.35) or transitions out of unobserved gaps.
         feats = diag.get("features") or []
         y_top = feats[0] if len(feats) >= 1 and feats[0] is not None else None
         deep_drop = y_top is not None and float(y_top) > 0.35
         unobs_exit = bool(self._prev_arc_unobserved and ec_now is not None and ec_now <= 115.0)
+        held_overhead = False
         if (
             d.jump
             and family == "arc"
             and d.reason == "repair_window_supported"
             and ec_now is not None
-            and self._last_arc_ec is not None
             and not deep_drop
             and not unobs_exit
         ):
-            prev_ts, prev_ec = self._last_arc_ec
-            if 0 < (int(stamp) - prev_ts) <= 40_000_000 and prev_ec >= 280.0 and (prev_ec - ec_now) > 120.0:
+            one_frame_teleport = False
+            if self._last_arc_ec is not None:
+                prev_ts, prev_ec = self._last_arc_ec
+                one_frame_teleport = (
+                    0 < (int(stamp) - prev_ts) <= 40_000_000 and prev_ec >= 280.0 and (prev_ec - ec_now) > 120.0
+                )
+            overhead_kalman_conflict = (
+                y_top is not None
+                and float(y_top) < 0.20
+                and self.kalman.good_updates >= 6
+                and self.kalman.rejected_streak >= 1
+                and k_tte_ms is not None
+                and k_tte_ms > 320.0
+                and (k_tte_ms - ec_now) > 200.0
+            )
+            rising_after_overhead_hold = (
+                y_top is not None
+                and float(y_top) < 0.15
+                and self._last_overhead_hold is not None
+                and 0 < (int(stamp) - self._last_overhead_hold[0]) <= 35_000_000
+                and float(y_top) < self._last_overhead_hold[1] - 0.02
+            )
+            if one_frame_teleport or overhead_kalman_conflict or rising_after_overhead_hold:
                 diag["v02_arc_teleport_hold"] = True
                 d = replace(d, jump=False, reason="v02_arc_teleport_hold")
+                if (overhead_kalman_conflict or rising_after_overhead_hold) and y_top is not None:
+                    self._last_overhead_hold = (int(stamp), float(y_top))
+                    held_overhead = True
+        if not held_overhead and (family != "arc" or y_top is None or float(y_top) >= 0.20):
+            self._last_overhead_hold = None
         self._prev_arc_unobserved = (family == "arc" and not diag.get("used_current_observation"))
         if family == "arc" and ec_now is not None and diag.get("family_mass", 0.0) >= 0.80:
             self._last_arc_ec = (int(stamp), float(ec_now))
@@ -407,10 +437,25 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
 
         red_fire = bool(getattr(self, "_vfx_brake_hint", False))
         blue_wind = bool(getattr(self, "_vfx_accel_hint", False))
-        hold_ms = compute_hold_ms(d.frequency_hz or k_freq, family, self.config)
+        eff_freq_hold = d.frequency_hz or k_freq
+        red_fire_floor_brake = bool(
+            red_fire
+            and family == "floor"
+            and d.phase is not None
+            and 0.45 <= float(d.phase) < 0.78
+            and eff_freq_hold is not None
+            and 0.78 <= float(eff_freq_hold) < 0.90
+        )
+        hold_ms = compute_hold_ms(
+            eff_freq_hold,
+            family,
+            self.config,
+            red_fire=red_fire_floor_brake,
+        )
         diag["recommended_hold_ms"] = hold_ms
         diag["turner_vfx_red_fire"] = red_fire
         diag["turner_vfx_blue_wind"] = blue_wind
+        diag["v041_floor_brake_high_jump"] = red_fire_floor_brake
         diag["kalman_rejected_streak"] = self.kalman.rejected_streak
         if d.jump:
             return replace(d, hold_ms=hold_ms)

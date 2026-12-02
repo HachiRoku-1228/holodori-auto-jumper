@@ -2,7 +2,16 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.4 (Default Perception + Controller — YOLO26n Giant-Bowl & Smoke Hard-Occlusion Fine-Tuning)
+### V0.4.1 (Targeted Fast-Floor Brake `55 ms` + Overhead `arc` Coherence Guard + Deep-Drop Rescue)
+- **Transition-only fast-`floor` `HALF_B` `red_fire` high jump (`components/jump_rope/controller/kalman_phase.py`):**
+  - Enabled `compute_hold_ms(..., red_fire=True)` (`55.0 ms` high jump) **only** inside the narrow zero-collision braking window (`family == "floor"`, `0.45 <= phase < 0.78`, `0.78 <= freq < 0.90`, `red_fire=True`), leaving Slow Mode (`f ~ 0.58 Hz`), `HALF_A`, and `arc` at baseline `14–25 ms` (prevents `9–10/30` V0.4 fast-`floor` braking losses; verified `2.20` clicks/round across `diag_27..28` with `min OK next_click_dt = 742 ms` across `diag_25..28`).
+- **Multi-frame overhead `arc` mirror-teleport coherence & rising guard (`components/jump_rope/controller/kalman_phase.py`):**
+  - Expanded `v02_arc_teleport_hold` with `overhead_kalman_conflict` (`y_top < 0.20`, `good_updates >= 6`, `rejected_streak >= 1`, `k_tte_ms > 320.0`, `k_tte_ms - ec > 200.0`) and `_last_overhead_hold` / `rising_after_overhead_hold` (`y_top < 0.15` decreasing vs held frame within `<= 35 ms`), closing all `3/3` multi-frame overhead mirror teleports (`diag_27/033242`, `diag_27/102903`, `diag_28/740200`) without delaying normal descending passages (`y_top >= 0.20`).
+- **Deep-drop `arc` late-rescue gap bridge (`components/jump_rope/controller/fsm_policy.py`):**
+  - Allowed `v01_late_rescue` for confirmed deep-drop `arc` frames (`y_top > 0.35`, `family_mass >= 0.92`, `mode_mass >= 0.88`, `ec <= 85.0 ms`) even when `ec >= trigger_lower_ms`, rescuing rapid direction-reversal drops (`diag_27/864870 F1@153.92s`, `ec = 58.8 ms`).
+- **Verification:** Added 3 unit tests in `components/jump_rope/tests/test_v03_dynamic.py` (**`314 passed, 2 skipped, 32 deselected`**), verified `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and passed **92-round** `tools/replay_ab.py` across `diag_04..diag_28` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 73->19 (-74.0%)`, `floor_tp: 1852->30 (-98.4%)`, `min_match=92.4%`, `diag_25..28 match=99.1%–100.0%`).
+
+### V0.4 (`ea2111e` — Phase C Live: Roboco PB `672` / Mean PB `464.5`, Kanade `365.0` / `643`, `rope_det 99.1%–99.6%`)
 - **Perception hard-occlusion fine-tuning (`components/jump_rope/models/rope.{pt,onnx,fp16.onnx,directml.onnx}`, `directml-graph.json`, `tools/prepare_directml_model.py`):**
   - Fine-tuned YOLO26n (`lr0=0.00015`, Epoch 12 early-stop, `val mAP50=0.994 / mAP50-95=0.921`) from baseline `rope.pt` inside isolated `.training-venv` (`torch-2.14.1+cu126`, `ultralytics==8.4.183`; runtime `.venv` unchanged) using a zero-session-leak dataset (`2,379` train from `diag_04..22`: `1,050` clean anchors + `1,140` synthetic smoke/giant-bowl overlays with unshrunk GT + `189` temporal-interpolated real hard frames; `val=398` from `diag_23..24`).
   - Re-exported NMS-free `[1, 300, 6]` FP32 ONNX (`opset=17`), converted mixed-precision `rope.fp16.onnx` (`4,983,881 B`), updated `SOURCE_SHA256` (`6969ab20...`), and regenerated `rope.directml.onnx` & `directml-graph.json` (`204` unchanged initializers, `/model.23/Mod` rewritten, `retrained=true`).
