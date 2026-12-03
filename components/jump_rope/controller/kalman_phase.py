@@ -174,6 +174,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
     def __init__(self, name, config, **kwargs):
         self.kalman = AlphaBetaPhaseTracker()
         self._phase_ring = deque(maxlen=6)
+        self._arc_y_ring: deque[tuple[int, float]] = deque(maxlen=4)
         self._last_arc_ec: tuple[int, float] | None = None
         self._last_overhead_hold: tuple[int, float] | None = None
         self._turner_vfx = None
@@ -197,6 +198,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         super().reset()
         self.kalman.reset()
         self._phase_ring.clear()
+        self._arc_y_ring.clear()
         self._last_arc_ec = None
         self._last_overhead_hold = None
         self._clear_vfx_state()
@@ -205,6 +207,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         super().invalidate_observation()
         self.kalman.reset()
         self._phase_ring.clear()
+        self._arc_y_ring.clear()
         self._last_arc_ec = None
         self._last_overhead_hold = None
         self._clear_vfx_state()
@@ -213,6 +216,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         super().mark_loss(stamp)
         self.kalman.reset()
         self._phase_ring.clear()
+        self._arc_y_ring.clear()
         self._last_arc_ec = None
         self._last_overhead_hold = None
         self._clear_vfx_state()
@@ -435,23 +439,53 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                     diag["v02_kalman_window_rescue"] = True
                     d = replace(d, jump=True, reason="v02_kalman_window_rescue")
 
+        # V0.4.2: Rapid arc whip deep-drop rescue when overhead phase lags sudden descent
+        prev_min_y_55ms = min(
+            (yv for ts, yv in self._arc_y_ring if 0 < (int(stamp) - ts) <= 55_000_000),
+            default=None,
+        )
+        if (
+            not d.jump
+            and d.reason == "repair_window_not_supported"
+            and diag.get("fsm_state") == "READY_GROUNDED"
+            and self.armed
+            and family == "arc"
+            and diag.get("used_current_observation")
+            and d.observation_quality == "visible"
+            and diag.get("family_mass", 0.0) >= 0.78
+            and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
+            and y_top is not None
+            and float(y_top) >= 0.39
+            and ec_now is not None
+            and 35.0 <= ec_now <= 290.0
+            and (k_tte_ms is None or k_tte_ms <= 280.0)
+            and prev_min_y_55ms is not None
+            and (float(y_top) - prev_min_y_55ms) >= 0.12
+        ):
+            diag["v02_arc_whip_rescue"] = True
+            d = replace(d, jump=True, reason="v02_arc_whip_rescue")
+
+        if family == "arc" and diag.get("used_current_observation") and y_top is not None:
+            self._arc_y_ring.append((int(stamp), float(y_top)))
+        elif family != "arc":
+            self._arc_y_ring.clear()
+
         red_fire = bool(getattr(self, "_vfx_brake_hint", False))
         blue_wind = bool(getattr(self, "_vfx_accel_hint", False))
+        red_score = float(getattr(self._turner_vfx, "red_score", 0.0) or 0.0) if self._turner_vfx is not None else 0.0
         eff_freq_hold = d.frequency_hz or k_freq
         red_fire_floor_brake = bool(
-            red_fire
+            (red_fire or red_score >= 0.05)
             and family == "floor"
             and d.phase is not None
             and 0.45 <= float(d.phase) < 0.78
             and eff_freq_hold is not None
-            and 0.78 <= float(eff_freq_hold) < 0.90
+            and 0.74 <= float(eff_freq_hold) < 1.15
         )
-        hold_ms = compute_hold_ms(
-            eff_freq_hold,
-            family,
-            self.config,
-            red_fire=red_fire_floor_brake,
-        )
+        if red_fire_floor_brake:
+            hold_ms = round(float(self.config.get("red_fire_hold_ms", 55.0)), 2)
+        else:
+            hold_ms = compute_hold_ms(eff_freq_hold, family, self.config)
         diag["recommended_hold_ms"] = hold_ms
         diag["turner_vfx_red_fire"] = red_fire
         diag["turner_vfx_blue_wind"] = blue_wind

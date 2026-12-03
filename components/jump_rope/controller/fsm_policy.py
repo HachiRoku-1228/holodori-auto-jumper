@@ -121,7 +121,7 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         phase: float | None,
         frequency_hz: float | None,
     ) -> float:
-        """Return lead boost (0-85ms) for asymmetric slow floor HALF_B (phase 0.45-0.78)."""
+        """Return phase-consistent lead boost (0-185ms) for asymmetric slow floor HALF_B (phase 0.45-0.78)."""
         if (
             family != "floor"
             or phase is None
@@ -130,8 +130,8 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             or not (0.25 <= float(frequency_hz) < 0.72)
         ):
             return 0.0
-        scale = max(0.0, min(1.0, (0.72 - float(frequency_hz)) / (0.72 - 0.56)))
-        return 85.0 * scale
+        boost = 215.0 * (1.0 / float(frequency_hz) - 1.0 / 0.72)
+        return max(0.0, min(185.0, boost))
 
     def reset(self):
         super().reset()
@@ -295,9 +295,10 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
             arc_deep_drop = (
                 family == "arc"
                 and y_top is not None
-                and float(y_top) > 0.35
-                and fmass >= 0.92
-                and diag.get("mode_mass", 0.0) >= 0.88
+                and (
+                    (float(y_top) > 0.35 and fmass >= 0.92 and diag.get("mode_mass", 0.0) >= 0.88)
+                    or (float(y_top) > 0.40 and fmass >= 0.78)
+                )
             )
             if family == "floor":
                 min_rescue_ms = (

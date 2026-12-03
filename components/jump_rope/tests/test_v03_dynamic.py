@@ -714,34 +714,47 @@ def test_v041_floor_half_b_red_fire_high_jump_only_in_fast_transition_band(monke
     t = 1_000_000_000
     pol.set_turner_vfx(TurnerVfxState(red_fire=True, blue_wind=False, red_score=0.06, side="right"))
 
-    # Fast HALF_B transition (f=0.83, phase=0.55, red_fire=True) -> 55 ms high jump
-    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 0.83))
+    # Fast HALF_B transition (f=0.75 / 0.95, phase=0.55, red_fire=True) -> 55 ms high jump
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 0.75))
     d_fast = pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000)
     assert d_fast.hold_ms == 55.0
     assert pol.last_diagnostic["v041_floor_brake_high_jump"] is True
 
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 0.95))
+    d_mid = pol.observe(obs, t + 17_000_000, (540, 960), now_ns=t + 22_000_000)
+    assert d_mid.hold_ms == 55.0
+    assert pol.last_diagnostic["v041_floor_brake_high_jump"] is True
+
     # Slow Mode HALF_B (f=0.60, phase=0.55, red_fire=True) -> stays 25 ms
     monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 0.60))
-    d_slow = pol.observe(obs, t + 17_000_000, (540, 960), now_ns=t + 22_000_000)
+    d_slow = pol.observe(obs, t + 34_000_000, (540, 960), now_ns=t + 39_000_000)
     assert d_slow.hold_ms == 25.0
     assert pol.last_diagnostic["v041_floor_brake_high_jump"] is False
 
-    # Hyper-fast HALF_B (f=0.95, phase=0.55, red_fire=True) -> excluded (< 25 ms)
-    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 0.95))
-    d_hyper = pol.observe(obs, t + 34_000_000, (540, 960), now_ns=t + 39_000_000)
+    # Hyper-fast HALF_B (f=1.20, phase=0.55, red_fire=True) -> excluded (< 25 ms)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 1.20))
+    d_hyper = pol.observe(obs, t + 51_000_000, (540, 960), now_ns=t + 56_000_000)
     assert d_hyper.hold_ms < 25.0
     assert pol.last_diagnostic["v041_floor_brake_high_jump"] is False
 
+    # First-frame red_score >= 0.05 (before 2-frame latch) triggers 55 ms in [0.74, 1.15)
+    pol.set_turner_vfx(TurnerVfxState(red_fire=False, blue_wind=False, red_score=0.07, side="right"))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 0.82))
+    d_first = pol.observe(obs, t + 68_000_000, (540, 960), now_ns=t + 73_000_000)
+    assert d_first.hold_ms == 55.0
+    assert pol.last_diagnostic["v041_floor_brake_high_jump"] is True
+
     # HALF_A (phase=0.15, f=0.83, red_fire=True) -> excluded
+    pol.set_turner_vfx(TurnerVfxState(red_fire=True, blue_wind=False, red_score=0.06, side="right"))
     monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.15, 0.83))
-    d_half_a = pol.observe(obs, t + 51_000_000, (540, 960), now_ns=t + 56_000_000)
+    d_half_a = pol.observe(obs, t + 85_000_000, (540, 960), now_ns=t + 90_000_000)
     assert d_half_a.hold_ms < 55.0
     assert pol.last_diagnostic["v041_floor_brake_high_jump"] is False
 
-    # No red_fire (phase=0.55, f=0.83, red_fire=False) -> excluded
+    # No red_fire and red_score=0 (phase=0.55, f=0.83) -> excluded
     pol.set_turner_vfx(TurnerVfxState(red_fire=False, blue_wind=False, red_score=0.0, side="none"))
     monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_floor(0.55, 0.83))
-    d_no_vfx = pol.observe(obs, t + 68_000_000, (540, 960), now_ns=t + 73_000_000)
+    d_no_vfx = pol.observe(obs, t + 102_000_000, (540, 960), now_ns=t + 107_000_000)
     assert d_no_vfx.hold_ms < 55.0
     assert pol.last_diagnostic["v041_floor_brake_high_jump"] is False
 
@@ -881,3 +894,122 @@ def test_v041_arc_deep_drop_late_rescue_bridges_above_trigger_lower_ms(monkeypat
     d_deep = pol.observe(obs, stamp + 17_000_000, (540, 960), now_ns=stamp + 22_000_000)
     assert d_deep.jump is True
     assert d_deep.reason == "v01_late_rescue"
+
+
+def test_v042_arc_whip_rescue_triggers_on_rapid_deep_drop_and_ignores_stale_bottom(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    obs = Observation(
+        features=np.array(pol.templates[arc_idx][18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+
+    def make_fake_arc_step(y_top_val: float, ec_val: float):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = arc_idx
+            self.last_diagnostic = {
+                "family": "arc",
+                "family_mass": 0.95,
+                "mode_mass": 0.95,
+                "event_center_ms": ec_val,
+                "motion_range": 0.05,
+                "motion_minimum": 0.008,
+                "used_current_observation": True,
+                "fsm_state": "READY_GROUNDED",
+                "features": [y_top_val, 0.56, 0.25, 0.78],
+            }
+            return BoxDecision(
+                False,
+                "repair_window_not_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="arc",
+                phase=0.12,
+                frequency_hz=1.10,
+                observation_quality="visible",
+            )
+        return _fake
+
+    t = 1_000_000_000
+    # Two overhead/mid visible arc frames
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_arc_step(0.18, 260.0))
+    assert pol.observe(obs, t, (540, 960), now_ns=t + 5_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_arc_step(0.25, 240.0))
+    assert pol.observe(obs, t + 17_000_000, (540, 960), now_ns=t + 22_000_000).jump is False
+
+    # Stale bottom frame (ec=520 > 290) -> ignored
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_arc_step(0.42, 520.0))
+    assert pol.observe(obs, t + 34_000_000, (540, 960), now_ns=t + 39_000_000).jump is False
+
+    # Clear and test valid whip drop: 0.18 -> 0.42 within 34ms at ec=208
+    pol._arc_y_ring.clear()
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_arc_step(0.18, 250.0))
+    assert pol.observe(obs, t + 100_000_000, (540, 960), now_ns=t + 105_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_arc_step(0.42, 208.0))
+    d_whip = pol.observe(obs, t + 134_000_000, (540, 960), now_ns=t + 139_000_000)
+    assert d_whip.jump is True
+    assert d_whip.reason == "v02_arc_whip_rescue"
+
+    # Too late (ec=10 < 35) or too small dy (0.39 -> 0.43) stays False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake_arc_step(0.42, 10.0))
+    assert pol.observe(obs, t + 151_000_000, (540, 960), now_ns=t + 156_000_000).jump is False
+
+
+def test_v042_arc_deep_drop_late_rescue_handles_moderate_fmass_above_040(monkeypatch):
+    cfg = control_config(0.5)
+    pol = OptimizedJumpPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    obs = Observation(
+        features=np.array(pol.templates[arc_idx][18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+    pol.actor.ground = 0.42
+    pol.actor.player_state = "grounded"
+
+    def make_fake(y_top_val: float, fmass_val: float):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = arc_idx
+            self.last_diagnostic = {
+                "family": "arc",
+                "family_mass": fmass_val,
+                "mode_mass": 0.70,
+                "event_center_ms": 44.1,
+                "trigger_lower_ms": 42.0,
+                "motion_range": 0.05,
+                "motion_minimum": 0.008,
+                "used_current_observation": True,
+                "features": [y_top_val, 0.56, 0.25, 0.78],
+            }
+            return BoxDecision(
+                False,
+                "repair_window_not_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="arc",
+                phase=0.29,
+                frequency_hz=0.95,
+                observation_quality="visible",
+            )
+        return _fake
+
+    stamp = 1_000_000_000
+    monkeypatch.setattr(ArcCarryPolicy, "observe", make_fake(0.36, 0.78))
+    assert pol.observe(obs, stamp, (540, 960), now_ns=stamp + 5_000_000).jump is False
+
+    monkeypatch.setattr(ArcCarryPolicy, "observe", make_fake(0.496, 0.78))
+    d_ok = pol.observe(obs, stamp + 17_000_000, (540, 960), now_ns=stamp + 22_000_000)
+    assert d_ok.jump is True
+    assert d_ok.reason == "v01_late_rescue"

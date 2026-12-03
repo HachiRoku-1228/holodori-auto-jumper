@@ -201,9 +201,15 @@ def test_stale_reservation_cleared_and_blocked_even_on_unobserved_frame():
 
 
 def test_half_b_slow_floor_boost_only_targets_slow_half_b(monkeypatch):
+    import pytest
+
     cfg = control_config(0.5)
     p = OptimizedJumpPolicy("jump-rope", cfg)
-    assert abs(p._half_b_floor_boost_ms("floor", 0.60, 0.55) - 85.0) < 1e-6
+    # 215 * (1/f - 1/0.72): preserves ~85ms at f=0.56 and scales smoothly for 0.42-0.55Hz Slow Mode
+    assert p._half_b_floor_boost_ms("floor", 0.60, 0.56) == pytest.approx(85.32, abs=0.2)
+    assert p._half_b_floor_boost_ms("floor", 0.60, 0.50) == pytest.approx(131.39, abs=0.2)
+    assert p._half_b_floor_boost_ms("floor", 0.60, 0.40) == 185.0
+    assert p._half_b_floor_boost_ms("floor", 0.60, 0.72) == 0.0
     assert p._half_b_floor_boost_ms("floor", 0.10, 0.55) == 0.0
     assert p._half_b_floor_boost_ms("floor", 0.60, 0.75) == 0.0
     assert p._half_b_floor_boost_ms("arc", 0.60, 0.55) == 0.0

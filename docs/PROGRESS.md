@@ -72,3 +72,12 @@
     3. Deep-drop `arc` (`y_top > 0.35`, `fm >= 0.92`, `mm >= 0.88`, `ec <= 85 ms`) `v01_late_rescue` gap bridge.
   - Verified with `pytest -q` (**`314 passed, 2 skipped, 32 deselected`**), `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and **92-round** `tools/replay_ab.py` (`early_floor=0`, `early_arc=0`, `wipes: 73->19`, `floor_tp: 1852->30`, `min_match=92.4%`, `diag_25..28 match=99.1%–100.0%`, confirming all 3 overhead teleport blocks & `864870 F1` rescue).
   - Next: Pause for **Phase C.2 live benchmark on V0.4.1 default** (Kanade 6 + Roboco 4, `tensorrt-fp16`, timing `0`, Developer Mode ON).
+- **2026-12-03 (Session 12 — Phase C.2 V0.4.1 Live Breakthrough (`530.1` Mean) & V0.4.2 Controller Upgrades):**
+  - Analyzed all 10 Phase C.2 V0.4.1 live rounds (`diag_29` Kanade `n=6`: **`659,606,565,356,565,387`** **mean PB `523.00`**, median `565.0`, `100% >= 356`; `diag_30` Roboco `n=4`: **`641,506,581,435`** **mean PB `540.75`**, min `435`, `75% >= 500`; combined `530.10`, `70% >= 500`). Confirmed V0.4.1 `hold55` `28/30 (93.3%)`, `v02_arc_teleport_hold` `31/31 (100%, 0 near-fail)`, `0` host FPS spikes (`maxdt <= 33 ms`), `0` `rope_miss` losses (`rope_det=99.14%–99.31%`).
+  - Diagnosed all 30 remaining V0.4.1 losses: **`13/30 (43.3%)` slow `floor HALF_B` capped at `85 ms`**, **`6/30` fast-`floor` red-fire brakes outside `[0.78, 0.90)` or on frame-1 `red_score`**, and **`6/30` `arc` rapid deep-drop phase lag**.
+  - Implemented **V0.4.2** (`controller/fsm_policy.py`, `controller/kalman_phase.py`, `tests/test_v01_policy.py`, `tests/test_v03_dynamic.py`):
+    1. Phase-consistent `1/f` slow `HALF_B` boost (`215 * (1/f - 1/0.72)`, clamped `0..185 ms`).
+    2. Widened fast-`floor` `HALF_B` `55 ms` high-jump band to `[0.74, 1.15)` with `red_fire or red_score >= 0.05`.
+    3. Rapid `arc` deep-drop rescue `v02_arc_whip_rescue` (`y_top >= 0.39`, `dy_55ms >= 0.12`, `35 <= ec <= 290`, `ktte <= 280`) + `arc_deep_drop` relaxation (`y_top > 0.40, fm >= 0.78`).
+  - Verified with `pytest -q` (**`316 passed, 2 skipped, 32 deselected`**), `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and **102-round** `tools/replay_ab.py` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 79->23 (-70.9%)`, `floor_tp: 2241->34 (-98.5%)`, `min_match=90.5%`, `diag_29..30 match=98.9%–100.0%`).
+  - Next: Pause for **Phase C.3 live benchmark on V0.4.2 default** (Kanade 6 + Roboco 4, `tensorrt-fp16`, timing `0`, Developer Mode ON) targeting `750–999`.

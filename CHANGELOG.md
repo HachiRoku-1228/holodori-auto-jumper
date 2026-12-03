@@ -2,7 +2,16 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.4.1 (Targeted Fast-Floor Brake `55 ms` + Overhead `arc` Coherence Guard + Deep-Drop Rescue)
+### V0.4.2 (`1/f` Slow `HALF_B` Boost + `[0.74, 1.15)` Red-Fire `55 ms` + `arc` Rapid Deep-Drop Whip Rescue)
+- **Phase-consistent inverse-frequency slow `HALF_B` boost (`components/jump_rope/controller/fsm_policy.py`):**
+  - Replaced the flat `85.0 ms` `_half_b_floor_boost_ms` ceiling with `215.0 * (1.0 / freq - 1.0 / 0.72)` clamped to `[0.0, 185.0] ms` (preserving `~85.3 ms` at `0.56 Hz` while extending Slow Mode `0.42–0.55 Hz` to `131–185 ms`), shifting V0.4.1's `13` slow `HALF_B` failure windows `+17 .. +72 ms` earlier in offline replay.
+- **Expanded transition-band fast-`floor` `red_fire` `55 ms` high jump (`components/jump_rope/controller/kalman_phase.py`):**
+  - Widened the `floor HALF_B` high-jump window from `[0.78, 0.90)` to `[0.74, 1.15)` with `(red_fire or red_score >= 0.05)`, covering frame-1 fire ignition and boundary-speed brakes (`6/6` targeted `RF_BRAKE` losses upgraded to `55.0 ms` in replay; `5.87` clicks/round across 30 live rounds `diag_25..30` with `OK_next_dt p05 = 689 ms, p10 = 731 ms, p50 = 862 ms`).
+- **Rapid `arc` whip & moderate-`fmass` deep-drop rescues (`components/jump_rope/controller/kalman_phase.py`, `fsm_policy.py`):**
+  - Added `_arc_y_ring` / `v02_arc_whip_rescue` (`y_top >= 0.39`, `dy_55ms >= 0.12`, `35 <= ec <= 290`, `ktte <= 280`, `fmass >= 0.78`) and relaxed `arc_deep_drop` in `v01_late_rescue` for `(y_top > 0.40 and fmass >= 0.78)`, rescuing `4/5` rapid `arc` deep-drop failures (`diag_29/329642 F2`, `diag_30/662595 F3`, `883357 F2`, `343182 F1`) in offline replay.
+- **Verification:** Updated unit tests & added 2 tests (`pytest -q`: **`316 passed, 2 skipped, 32 deselected`**), verified `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and passed **102-round** `tools/replay_ab.py` across `diag_04..diag_30` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 79->23 (-70.9%)`, `floor_tp: 2241->34 (-98.5%)`, `min_match=90.5%`, `diag_29..30 match=98.9%–100.0%`).
+
+### V0.4.1 (`a3ba0bd` — Phase C.2 Live: Combined Mean PB `530.1`, `100% >= 356`, `70% >= 500`, Kanade Mean `523.0`, Roboco Mean `540.75`)
 - **Transition-only fast-`floor` `HALF_B` `red_fire` high jump (`components/jump_rope/controller/kalman_phase.py`):**
   - Enabled `compute_hold_ms(..., red_fire=True)` (`55.0 ms` high jump) **only** inside the narrow zero-collision braking window (`family == "floor"`, `0.45 <= phase < 0.78`, `0.78 <= freq < 0.90`, `red_fire=True`), leaving Slow Mode (`f ~ 0.58 Hz`), `HALF_A`, and `arc` at baseline `14–25 ms` (prevents `9–10/30` V0.4 fast-`floor` braking losses; verified `2.20` clicks/round across `diag_27..28` with `min OK next_click_dt = 742 ms` across `diag_25..28`).
 - **Multi-frame overhead `arc` mirror-teleport coherence & rising guard (`components/jump_rope/controller/kalman_phase.py`):**
