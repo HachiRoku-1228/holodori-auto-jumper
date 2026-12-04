@@ -2,7 +2,16 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.4.2 (`1/f` Slow `HALF_B` Boost + `[0.74, 1.15)` Red-Fire `55 ms` + `arc` Rapid Deep-Drop Whip Rescue)
+### V0.4.3 (True `100 ms` High Jump + `150 ms` `HALF_B` Cap + `ec>=28ms` & `90 ms` Whip / Unobserved Fast-Arc Carry)
+- **True high-jump pulse support & `[0.82, 1.15)` upgrade (`components/jump_rope/input_pulse.py`, `controller/kalman_phase.py`):**
+  - Raised `Pulse.press` upper hold clamp from `65.0` to `120.0 ms` after live `diag_31..32` jump-height measurement proved `55.0 ms` still only reached `58.7 px` short-jump apex (`+34.6 ms` extended `click->land`), and upgraded `floor HALF_B & (red_fire or red_score >= 0.05) & 0.82 <= freq < 1.15` to `100.0 ms` (`red_fire_high_hold_ms`, keeping `55.0 ms` in `[0.74, 0.82)`; upgrades `7/7` targeted `hold55` braking losses in replay at `0–4` triggers/round).
+- **Safe `150.0 ms` slow `HALF_B` boost cap (`components/jump_rope/controller/fsm_policy.py`):**
+  - Capped `_half_b_floor_boost_ms` at `150.0 ms` (`max lead = 418.95 ms`), delaying `f=0.43 Hz` early-land failures (`diag_31/270258 F2@56.91s`, `335600 F1@58.67s`) by `+38..+39 ms` (`ec = 410–411 ms`) while preserving full boost for `f >= 0.47 Hz`.
+- **Kalman-confirmed `28 ms` rescue floor, unobserved fast-`arc` carry, and `90 ms` whip bridge (`components/jump_rope/controller/kalman_phase.py`):**
+  - Lowered `v02_kalman_window_rescue` `ec` floor to `28.0 ms` when `k_tte_ms >= 50.0 ms` (`0` FP across 20 rounds `diag_29..32`; rescues `270258 F3@764.62s`), permitted `v02_kalman_occlusion_carry` on unobserved fast-`arc` `repair_window_not_supported` (`887310 F2@360.86s`), and widened `v02_arc_whip_rescue` to `90 ms` / `(y_top >= 0.44, fmass >= 0.70)` (`368284 F1@435.65s`).
+- **Verification:** Updated & added 2 unit tests (**`318 passed, 2 skipped, 32 deselected`**), verified `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and passed **112-round** `tools/replay_ab.py` across `diag_04..diag_32` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 86->28 (-67.4%)`, `floor_tp: 2665->38 (-98.6%)`, `min_match=90.5%`, `diag_31..32 match=99.5%–100.0%`).
+
+### V0.4.2 (`44de4bc` — Phase C.3 Live: Kanade PB `906` [`707.7s` Streak], Roboco PB `804` [Mean `516.3`], `whip 6/6`)
 - **Phase-consistent inverse-frequency slow `HALF_B` boost (`components/jump_rope/controller/fsm_policy.py`):**
   - Replaced the flat `85.0 ms` `_half_b_floor_boost_ms` ceiling with `215.0 * (1.0 / freq - 1.0 / 0.72)` clamped to `[0.0, 185.0] ms` (preserving `~85.3 ms` at `0.56 Hz` while extending Slow Mode `0.42–0.55 Hz` to `131–185 ms`), shifting V0.4.1's `13` slow `HALF_B` failure windows `+17 .. +72 ms` earlier in offline replay.
 - **Expanded transition-band fast-`floor` `red_fire` `55 ms` high jump (`components/jump_rope/controller/kalman_phase.py`):**

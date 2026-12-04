@@ -174,7 +174,7 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
     def __init__(self, name, config, **kwargs):
         self.kalman = AlphaBetaPhaseTracker()
         self._phase_ring = deque(maxlen=6)
-        self._arc_y_ring: deque[tuple[int, float]] = deque(maxlen=4)
+        self._arc_y_ring: deque[tuple[int, float]] = deque(maxlen=6)
         self._last_arc_ec: tuple[int, float] | None = None
         self._last_overhead_hold: tuple[int, float] | None = None
         self._turner_vfx = None
@@ -373,9 +373,17 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             if (family == "arc" and self.kalman.good_updates >= 8 and k_freq is not None and k_freq >= 1.25)
             else 220_000_000
         )
+        fast_arc_unobs_carry = bool(
+            d.reason == "repair_window_not_supported"
+            and d.observation_quality == "unobserved"
+            and family == "arc"
+            and self.kalman.good_updates >= 8
+            and k_freq is not None
+            and k_freq >= 1.25
+        )
         if (
             not d.jump
-            and d.reason == "no_supported_observation"
+            and (d.reason == "no_supported_observation" or fast_arc_unobs_carry)
             and diag.get("fsm_state") == "READY_GROUNDED"
             and self.armed
             and self.kalman.good_updates >= 6
@@ -433,16 +441,22 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             eff_freq = max(float(k_freq), float(d.frequency_hz or 0.0))
             lead_ms = speed_lead_ms(self.config["arc_lead_ms"], eff_freq, "arc", self.config)
             ec_val = diag.get("event_center_ms")
-            if ec_val is not None and 35.0 <= ec_val <= lead_ms and 40.0 <= k_tte_ms <= lead_ms:
+            ec_min = 28.0 if k_tte_ms >= 50.0 else 35.0
+            if ec_val is not None and ec_min <= ec_val <= lead_ms and 40.0 <= k_tte_ms <= lead_ms:
                 low_conf = d.observation_quality != "visible" or diag.get("family_mass", 0.0) < 0.85
                 if low_conf or (ec_val <= lead_ms - 15.0 and k_tte_ms <= lead_ms - 10.0):
                     diag["v02_kalman_window_rescue"] = True
                     d = replace(d, jump=True, reason="v02_kalman_window_rescue")
 
-        # V0.4.2: Rapid arc whip deep-drop rescue when overhead phase lags sudden descent
-        prev_min_y_55ms = min(
-            (yv for ts, yv in self._arc_y_ring if 0 < (int(stamp) - ts) <= 55_000_000),
+        # V0.4.3: Occlusion-bridged rapid arc whip deep-drop rescue (90ms lookback + >=0.44 moderate fmass tier)
+        prev_min_y_90ms = min(
+            (yv for ts, yv in self._arc_y_ring if 0 < (int(stamp) - ts) <= 90_000_000),
             default=None,
+        )
+        fmass_now = diag.get("family_mass", 0.0)
+        whip_depth_ok = y_top is not None and (
+            (float(y_top) >= 0.39 and fmass_now >= 0.78)
+            or (float(y_top) >= 0.44 and fmass_now >= 0.70)
         )
         if (
             not d.jump
@@ -452,15 +466,13 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and family == "arc"
             and diag.get("used_current_observation")
             and d.observation_quality == "visible"
-            and diag.get("family_mass", 0.0) >= 0.78
+            and whip_depth_ok
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
-            and y_top is not None
-            and float(y_top) >= 0.39
             and ec_now is not None
             and 35.0 <= ec_now <= 290.0
             and (k_tte_ms is None or k_tte_ms <= 280.0)
-            and prev_min_y_55ms is not None
-            and (float(y_top) - prev_min_y_55ms) >= 0.12
+            and prev_min_y_90ms is not None
+            and (float(y_top) - prev_min_y_90ms) >= 0.12
         ):
             diag["v02_arc_whip_rescue"] = True
             d = replace(d, jump=True, reason="v02_arc_whip_rescue")
@@ -474,15 +486,18 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         blue_wind = bool(getattr(self, "_vfx_accel_hint", False))
         red_score = float(getattr(self._turner_vfx, "red_score", 0.0) or 0.0) if self._turner_vfx is not None else 0.0
         eff_freq_hold = d.frequency_hz or k_freq
-        red_fire_floor_brake = bool(
+        is_half_b_floor_vfx = bool(
             (red_fire or red_score >= 0.05)
             and family == "floor"
             and d.phase is not None
             and 0.45 <= float(d.phase) < 0.78
             and eff_freq_hold is not None
-            and 0.74 <= float(eff_freq_hold) < 1.15
         )
-        if red_fire_floor_brake:
+        red_fire_floor_deep_brake = bool(is_half_b_floor_vfx and 0.82 <= float(eff_freq_hold) < 1.15)
+        red_fire_floor_brake = bool(is_half_b_floor_vfx and 0.74 <= float(eff_freq_hold) < 1.15)
+        if red_fire_floor_deep_brake:
+            hold_ms = round(float(self.config.get("red_fire_high_hold_ms", 100.0)), 2)
+        elif red_fire_floor_brake:
             hold_ms = round(float(self.config.get("red_fire_hold_ms", 55.0)), 2)
         else:
             hold_ms = compute_hold_ms(eff_freq_hold, family, self.config)

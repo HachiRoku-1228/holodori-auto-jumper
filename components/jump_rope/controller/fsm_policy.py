@@ -121,7 +121,7 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         phase: float | None,
         frequency_hz: float | None,
     ) -> float:
-        """Return phase-consistent lead boost (0-185ms) for asymmetric slow floor HALF_B (phase 0.45-0.78)."""
+        """Return phase-consistent lead boost (0-150ms) for asymmetric slow floor HALF_B (phase 0.45-0.78)."""
         if (
             family != "floor"
             or phase is None
@@ -131,7 +131,7 @@ class OptimizedJumpPolicy(ArcCarryPolicy):
         ):
             return 0.0
         boost = 215.0 * (1.0 / float(frequency_hz) - 1.0 / 0.72)
-        return max(0.0, min(185.0, boost))
+        return max(0.0, min(150.0, boost))
 
     def reset(self):
         super().reset()
