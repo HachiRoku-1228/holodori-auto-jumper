@@ -89,4 +89,13 @@
     2. Capped `_half_b_floor_boost_ms` safely at `150.0 ms` (`max lead = 418.95 ms`).
     3. Enabled Kalman-confirmed `ec >= 28.0 ms` rescue floor (`k_tte >= 50`), unobserved fast-`arc` `v02_kalman_occlusion_carry`, and `90 ms` / `(y_top >= 0.44, fm >= 0.70)` `v02_arc_whip_rescue`.
   - Verified with `pytest -q` (**`318 passed, 2 skipped, 32 deselected`**), `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and **112-round** `tools/replay_ab.py` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 86->28 (-67.4%)`, `floor_tp: 2665->38 (-98.6%)`, `min_match=90.5%`, `diag_31..32 match=99.5%–100.0%`).
-  - Next: Pause for **Phase C.4 live benchmark on V0.4.3 default** targeting official **`999`**-cap completion!
+- **2026-12-07 (Session 14 — Phase C.4 V0.4.3 Live Breakthrough (`924` PB) & V0.4.4 Upgrades):**
+  - Analyzed all 12 Phase C.4 V0.4.3 live rounds (`diag_33` Kanade `n=6`: `469,924,686,351,396,665`, **New All-Time PB `924`**, **Kanade Mean PB `581.83`**, **Median PB `567.0`**, `100% >= 351`; `diag_34` Roboco `n=6`: `347,553,275,775,231,731`, mean `485.33`, `50% >= 553`; combined `mean=533.58, med=511.0`, `rdet=99.10%–99.46%`).
+  - Measured `h100` (`100 ms`) live jump physics (`land_ms p50=599.6`, `h_px p90=69.1`, `next_dt p05=796.6`, confirming jump-on-key-up) and decomposed `25/36 (69.4%)` losses into 4 exact 0-FP-separable clusters across 22 rounds (`diag_31..34`): delayed midair `red_fire` (`6/8`) & `100 ms` edge sweeps (`2`), `B1` lagging-Kalman `whip` (`6`), `B2` overhead mirror glitches (`3+1`), and `f>=0.47` slow `HALF_B` late losses (`6`).
+  - Implemented **V0.4.4** (`controller/fsm_policy.py`, `controller/kalman_phase.py`, `tests/test_v01_policy.py`, `tests/test_v03_dynamic.py`):
+    1. Unconditional `floor HALF_B` `[0.76, 1.15)` `100.0 ms` hold (+ `has_red_vfx` in `[0.73, 0.76)`) when `ec >= 140 ms`, plus `115.0 ms` when `has_red_vfx & 0.82 <= f < 1.15 & ec >= 210 ms`.
+    2. Widened `_half_b_floor_boost_ms` to `280.0 * (1/f - 1/0.74)` capped at `165.0 ms` (`max lead = 433.95 ms`).
+    3. Enabled `deep_drop >= 0.30 & kt <= 350` + tier-2 `overhead_kalman_conflict` (`y_top < 0.26 & !blue_wind & rej >= 1 & kt >= 400 & kt - ec >= 240`) in `v02_arc_teleport_hold`.
+    4. Extended `v02_arc_whip_rescue` to `kt <= 345 ms` (`ec <= 295`) and `(y_top >= 0.36, fm >= 0.85, dy_90ms >= 0.18)`.
+  - Verified with `pytest -q` (**`320 passed, 2 skipped, 32 deselected`**), `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and **124-round** `tools/replay_ab.py` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 93->31 (-66.7%)`, `floor_tp: 3164->45 (-98.6%)`, `min_match=87.6%`, `diag_33..34 match=98.9%–100.0%`).
+  - Next: Pause for **Phase C.5 live benchmark on V0.4.4 default** targeting official **`999`**-cap hits!

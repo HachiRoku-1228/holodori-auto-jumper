@@ -295,11 +295,18 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                 diag["v02_arc_braking_hold"] = True
                 d = replace(d, jump=False, reason="v02_arc_braking_hold")
 
+        red_fire = bool(getattr(self, "_vfx_brake_hint", False))
+        blue_wind = bool(getattr(self, "_vfx_accel_hint", False))
+        red_score = float(getattr(self._turner_vfx, "red_score", 0.0) or 0.0) if self._turner_vfx is not None else 0.0
+
         # Continuity and Kalman coherence guard against overhead arc mirror teleports.
-        # Do not block deep drops (y_top > 0.35) or transitions out of unobserved gaps.
+        # Do not block deep drops or transitions out of unobserved gaps.
         feats = diag.get("features") or []
         y_top = feats[0] if len(feats) >= 1 and feats[0] is not None else None
-        deep_drop = y_top is not None and float(y_top) > 0.35
+        deep_drop = y_top is not None and (
+            float(y_top) > 0.35
+            or (float(y_top) >= 0.30 and (k_tte_ms is None or k_tte_ms <= 350.0))
+        )
         unobs_exit = bool(self._prev_arc_unobserved and ec_now is not None and ec_now <= 115.0)
         held_overhead = False
         if (
@@ -318,12 +325,18 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                 )
             overhead_kalman_conflict = (
                 y_top is not None
-                and float(y_top) < 0.20
                 and self.kalman.good_updates >= 6
                 and self.kalman.rejected_streak >= 1
                 and k_tte_ms is not None
-                and k_tte_ms > 320.0
-                and (k_tte_ms - ec_now) > 200.0
+                and (
+                    (float(y_top) < 0.20 and k_tte_ms > 320.0 and (k_tte_ms - ec_now) > 200.0)
+                    or (
+                        float(y_top) < 0.26
+                        and not blue_wind
+                        and k_tte_ms >= 400.0
+                        and (k_tte_ms - ec_now) >= 240.0
+                    )
+                )
             )
             rising_after_overhead_hold = (
                 y_top is not None
@@ -448,15 +461,17 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                     diag["v02_kalman_window_rescue"] = True
                     d = replace(d, jump=True, reason="v02_kalman_window_rescue")
 
-        # V0.4.3: Occlusion-bridged rapid arc whip deep-drop rescue (90ms lookback + >=0.44 moderate fmass tier)
+        # V0.4.4: Occlusion-bridged rapid arc whip deep-drop rescue (90ms lookback, y>=0.36 fast plunge, kt<=345ms)
         prev_min_y_90ms = min(
             (yv for ts, yv in self._arc_y_ring if 0 < (int(stamp) - ts) <= 90_000_000),
             default=None,
         )
         fmass_now = diag.get("family_mass", 0.0)
-        whip_depth_ok = y_top is not None and (
-            (float(y_top) >= 0.39 and fmass_now >= 0.78)
-            or (float(y_top) >= 0.44 and fmass_now >= 0.70)
+        dy_90ms = (float(y_top) - prev_min_y_90ms) if (y_top is not None and prev_min_y_90ms is not None) else None
+        whip_depth_ok = y_top is not None and dy_90ms is not None and (
+            (float(y_top) >= 0.36 and fmass_now >= 0.85 and dy_90ms >= 0.18)
+            or (float(y_top) >= 0.39 and fmass_now >= 0.78 and dy_90ms >= 0.12)
+            or (float(y_top) >= 0.44 and fmass_now >= 0.70 and dy_90ms >= 0.12)
         )
         if (
             not d.jump
@@ -469,10 +484,8 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and whip_depth_ok
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
             and ec_now is not None
-            and 35.0 <= ec_now <= 290.0
-            and (k_tte_ms is None or k_tte_ms <= 280.0)
-            and prev_min_y_90ms is not None
-            and (float(y_top) - prev_min_y_90ms) >= 0.12
+            and 35.0 <= ec_now <= 295.0
+            and (k_tte_ms is None or k_tte_ms <= 345.0)
         ):
             diag["v02_arc_whip_rescue"] = True
             d = replace(d, jump=True, reason="v02_arc_whip_rescue")
@@ -482,29 +495,41 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         elif family != "arc":
             self._arc_y_ring.clear()
 
-        red_fire = bool(getattr(self, "_vfx_brake_hint", False))
-        blue_wind = bool(getattr(self, "_vfx_accel_hint", False))
-        red_score = float(getattr(self._turner_vfx, "red_score", 0.0) or 0.0) if self._turner_vfx is not None else 0.0
         eff_freq_hold = d.frequency_hz or k_freq
-        is_half_b_floor_vfx = bool(
-            (red_fire or red_score >= 0.05)
-            and family == "floor"
+        ec_hold = diag.get("event_center_ms")
+        ec_safe_for_high = ec_hold is None or float(ec_hold) >= 140.0
+        is_half_b_floor = bool(
+            family == "floor"
             and d.phase is not None
             and 0.45 <= float(d.phase) < 0.78
             and eff_freq_hold is not None
         )
-        red_fire_floor_deep_brake = bool(is_half_b_floor_vfx and 0.82 <= float(eff_freq_hold) < 1.15)
-        red_fire_floor_brake = bool(is_half_b_floor_vfx and 0.74 <= float(eff_freq_hold) < 1.15)
-        if red_fire_floor_deep_brake:
+        has_red_vfx = bool(red_fire or red_score >= 0.05)
+        red_fire_floor_extra_brake = bool(
+            is_half_b_floor
+            and has_red_vfx
+            and 0.82 <= float(eff_freq_hold) < 1.15
+            and ec_hold is not None
+            and float(ec_hold) >= 210.0
+        )
+        floor_half_b_high_brake = bool(
+            is_half_b_floor
+            and ec_safe_for_high
+            and (
+                0.76 <= float(eff_freq_hold) < 1.15
+                or (has_red_vfx and 0.73 <= float(eff_freq_hold) < 0.76)
+            )
+        )
+        if red_fire_floor_extra_brake:
+            hold_ms = round(float(self.config.get("red_fire_extra_high_hold_ms", 115.0)), 2)
+        elif floor_half_b_high_brake:
             hold_ms = round(float(self.config.get("red_fire_high_hold_ms", 100.0)), 2)
-        elif red_fire_floor_brake:
-            hold_ms = round(float(self.config.get("red_fire_hold_ms", 55.0)), 2)
         else:
             hold_ms = compute_hold_ms(eff_freq_hold, family, self.config)
         diag["recommended_hold_ms"] = hold_ms
         diag["turner_vfx_red_fire"] = red_fire
         diag["turner_vfx_blue_wind"] = blue_wind
-        diag["v041_floor_brake_high_jump"] = red_fire_floor_brake
+        diag["v041_floor_brake_high_jump"] = bool(red_fire_floor_extra_brake or floor_half_b_high_brake)
         diag["kalman_rejected_streak"] = self.kalman.rejected_streak
         if d.jump:
             return replace(d, hold_ms=hold_ms)

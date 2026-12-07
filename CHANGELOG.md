@@ -2,7 +2,17 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.4.3 (True `100 ms` High Jump + `150 ms` `HALF_B` Cap + `ec>=28ms` & `90 ms` Whip / Unobserved Fast-Arc Carry)
+### V0.4.4 (Unconditional `HALF_B` `100/115 ms` High Jump + `165 ms` `HALF_B` Slope + `kt<=345` Whip Rescue & `y<0.26` Teleport Hold)
+- **Unconditional fast `floor HALF_B` `100/115 ms` high jump (`components/jump_rope/controller/kalman_phase.py`):**
+  - After `diag_33..34` confirmed `land_ms ≈ hold_ms + 480–500 ms` (`h100` `p50=599.6 ms`, `min next_dt >= 610 ms` across all 230 OK `floor HALF_B [0.73, 1.15)` jumps in `diag_31..34`) while `6/8` braking losses ignited `red_fire` `80–230 ms` *after* takeoff, promoted `floor HALF_B` (`0.45 <= phase < 0.78`, `ec >= 140 ms` or `None`) unconditionally to `100.0 ms` in `[0.76, 1.15)` (+ `has_red_vfx` in `[0.73, 0.76)`), and `115.0 ms` (`red_fire_extra_high_hold_ms`) when `has_red_vfx & 0.82 <= f < 1.15 & ec >= 210 ms` (upgrades `8/8` `D_floor` + `2/2` `D_h100` targeted losses in replay).
+- **Wider `165.0 ms` slow `HALF_B` inverse-frequency slope (`components/jump_rope/controller/fsm_policy.py`):**
+  - Updated `_half_b_floor_boost_ms` to `280.0 * (1.0 / freq - 1.0 / 0.74)` capped at `165.0 ms` (`max lead = 433.95 ms < 443.1 ms`), shifting all `6` `diag_33..34` `f >= 0.47 Hz` late `HALF_B` targets `+16..+51 ms` earlier while keeping `f=0.43 Hz` early-lands (`270258 F2`, `335600 F1`) delayed (`ec = 428 ms`).
+- **Lagging-Kalman `whip` rescue, `deep_drop >= 0.30` unblock, and `y_top < 0.26` tier-2 teleport hold (`components/jump_rope/controller/kalman_phase.py`):**
+  - Extended `v02_arc_whip_rescue` to `k_tte_ms <= 345.0 ms` (`ec <= 295 ms`) and added `(y_top >= 0.36, fmass >= 0.85, dy_90ms >= 0.18)`; unblocked `deep_drop` in `v02_arc_teleport_hold` at `y_top >= 0.30 & k_tte_ms <= 350.0` (rescues/advances `6/6` `B1_alt` whips including `254627 F3 [924]` & `593709 F3 [775]`).
+  - Added tier-2 `overhead_kalman_conflict` (`y_top < 0.26 & !blue_wind & rej >= 1 & kt >= 400 & kt - ec >= 240`), blocking/delaying `4/4` `B2_early` overhead glitches with `0` OK blocks across `diag_31..34`.
+- **Verification:** Updated existing unit tests & added 2 new tests in `tests/test_v03_dynamic.py` (**`320 passed, 2 skipped, 32 deselected`**), verified `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and passed **124-round** `tools/replay_ab.py` across `diag_04..diag_34` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 93->31 (-66.7%)`, `floor_tp: 3164->45 (-98.6%)`, `min_match=87.6%`, `diag_33..34 match=98.9%–100.0%`).
+
+### V0.4.3 (`34c403b` — Phase C.4 Live: All-Time PB `924` & Kanade Mean PB `581.83`, Roboco Mean `485.33` / `775`)
 - **True high-jump pulse support & `[0.82, 1.15)` upgrade (`components/jump_rope/input_pulse.py`, `controller/kalman_phase.py`):**
   - Raised `Pulse.press` upper hold clamp from `65.0` to `120.0 ms` after live `diag_31..32` jump-height measurement proved `55.0 ms` still only reached `58.7 px` short-jump apex (`+34.6 ms` extended `click->land`), and upgraded `floor HALF_B & (red_fire or red_score >= 0.05) & 0.82 <= freq < 1.15` to `100.0 ms` (`red_fire_high_hold_ms`, keeping `55.0 ms` in `[0.74, 0.82)`; upgrades `7/7` targeted `hold55` braking losses in replay at `0–4` triggers/round).
 - **Safe `150.0 ms` slow `HALF_B` boost cap (`components/jump_rope/controller/fsm_policy.py`):**
