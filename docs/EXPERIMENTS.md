@@ -205,3 +205,31 @@ Run via `tools/replay_ab.py --policies baseline v02 --workers 8`:
   - `Fix 1` (`v02_arc_whip_rescue` `pvb` w/ `prev_last_y_60ms >= 0.18` + `kt <= 405`): `5` events (`418469`, `415137 F2`, `222225 F1`, `738456 F1`, `503339 F2`), `0` false positives; all 4 V0.4.4 targets rescued in both 12s-warmed and full-round replay.
   - `Fix 2` (`v02_kalman_half_a_accel`): `22` events across 32 rounds (`2` fail rescues `162253 F2`, `702506 F3`, `18` `<=40 ms` pre-click, `min dt = 51.6 ms`, `0` early lands); both targets rescued cleanly in both 12s-warmed and full-round replay.
   - `Fix 3` (`floor` braking `100.0 ms`): Branch 3a (`n=14, min OK next_dt=673 ms`), Branch 3b (`n=5, min OK next_dt=764 ms`, coherent `rs==0 & kf>=0.70`), Branch 3c (`n=15, min OK next_dt=1015 ms`). Upgrades `463270 F2`, `222225 F2`, `702506 F1`, `151281 F1` to `100.0 ms` in full replay (`415137 F1/F3` shift 1 frame earlier in live timing vs offline `model_ms` clock).
+
+## 13. V0.5 Lossless Rectangular `384×640` Model + `v05_arc_bw_brake_hold` (144-Round A/B Across `diag_04..diag_38`)
+- **Phase C.6 V0.4.5 Live Outcome (`diag_37..38`, `10` valid rounds + `1` excluded menu-stop `125879(error)`):**
+  - **Kanade (`diag_37`, `n=6`):** `634, 999, 366, 999 (endH=2), 303, 982` (`min=303, med=808.0, mean=713.83, max=999, std=325.79`, `50% >= 982`, `33.3% 999`; `fps=53.8–54.2`, `mod95=11.0 ms`, `e2e95=18.0 ms`, `maxdt=180.7 ms`).
+  - **Roboco (`diag_38`, `n=4`):** `412, 999, 281, 947` (**first Roboco `999`**; `min=281, med=679.5, mean=659.75, max=999, std=366.26`, `50% >= 947`, `25% 999`; `fps=50.2–53.1`, `mod95=12.9 ms`, `e2e95=20.5 ms`, `maxdt=212.8 ms`).
+  - **Combined (`n=10`):** `min=281, med=790.5, mean=692.20, max=999, std=323.21`; live mechanics `v02_kalman_half_a_accel = 10/10`, `h100 = 118/118`, `h115 = 15/15`, `v02_arc_whip_rescue = 14/15`, `v02_kalman_mode_flip_rescue = 15/16`.
+- **`CandB_384_rect` (`384×640`, `3.2` vs `5.3 GFLOPs` [-39.6%]) Training & Promoted SHA256:**
+  - 10-epoch `rect=True` fine-tune from V0.4 `rope.pt` (`training-work/v05_rect/run_rect`, `val mAP50=0.995, mAP50-95=0.954, visible_rope mAP50-95=0.963`), exported with explicit `end2end=True` (`[1,3,384,640] -> [1,300,6]`, `204` initializers, `/model.23/Mod` rewritten with `integer_input_bound=[0, 10079]`).
+  - `rope.pt` (`5,424,709 B`): `9e07d243469a5fa5b156ce3cb4ada9f4684e15fc1c87c6230c39045074bc8c57`
+  - `rope.onnx` (`9,749,804 B`): `3746cfbc545c979837d914278136f965cfe01a8dbf74e30603a14df649121889`
+  - `rope.fp16.onnx` (`4,950,258 B`): `14d62616a72027166d58e0f1971929e2aae493ee160211ddc82b1d8bdd246b44`
+  - `rope.directml.onnx` (`9,750,465 B`): `5c091addf20319fac07f9b605681164519959b36a5a734d3cc5960d1e0280acd`
+- **4-Gate Held-Out Comparison (`CandB_384_rect` vs V0.4 `640×640` vs direct `CandA_384`, `diag_25..26`):**
+  - **Gate 1a (`HARD_17`):** V0.4 `640` (`16/17, miss_or_shrunk=4, IoU=0.6595, wr=0.8760, conf=0.6381`) vs CandA (`15/17, miss=5, IoU=0.6638`) vs **`CandB_384_rect` (`17/17, miss_or_shrunk=1, IoU=0.7725, wr=0.9369, conf=0.7549`)**.
+  - **Gate 1b (`990` JPGs):** V0.4 (`rope=956, marker=988, DML P50/P95=12.07/12.71 ms`) vs **`CandB_384_rect` (`rope=976, marker=989, DML P50/P95=7.52/7.99 ms [-37.7%]`)**.
+  - **Gate 2 (`CLEAN_260`):** V0.4 (`259/260=99.62%, marker=260/260`) vs **`CandB_384_rect` (`260/260=100.00%, marker=260/260=100.00%, IoU_vs_V04=0.9552, cy_diff=1.355 px`)**.
+  - **Gate 3 (DML Parity & TRT FP16 Speed):** DirectML top-2 abs diff `1.5259e-5`; TRT 10.13 FP16 `V0.4_640` (`inf P50=3.664 ms, total P50/P95/P99=4.694/9.680/23.338 ms`) vs **`CandB_384_rect` (`inf P50=3.149 ms [-14.1%], total P50/P95/P99=4.000/9.264/21.103 ms [-14.8%]`)**.
+  - **Gate 4 (`diag_26` Roboco Failure Windows):** V0.4 (`402850: 1/75, 076578: 2/76, 635292: 3/74`, total `6`) vs **`CandB_384_rect` (`402850: 0/75, 076578: 0/76, 635292: 1/74`, total `1 [-83.3%]`)**.
+- **`v05_arc_bw_brake_hold` (`diag_31..38`, 43-Round Threshold Calibration & 144-Round Offline A/B):**
+  - Calibration across `8,254` OK vs `11` early-land fails (`blue_age_ms >= 450, blue_score <= 0.32, y_top <= 0.15, ec > 95 ms, 1.20 <= freq < 1.65` + `hold_ms >= 25.0`): rescues `8/10` fails (`126.5–147.3 ms` crossing margin), `0` late jumps (`min OK margin = 69.0 ms, p05 = 86.7 ms` over 248 held OK jumps; tightening `y_top` past `0.15` (`0.17–0.20`) degraded OK `min_margin` to `48.8 ms`). In 12s-warmed targeted replay, `8/8` `diag_37..38` `arc blue_wind -> brake` fails triggered `v05_arc_bw_brake_hold` (`warmup_dt<350=0`).
+  - Full `tools/replay_ab.py --policies baseline v02 --workers 8`:
+
+| Policy | Valid Rounds | `early_floor_res` | `early_arc_res` | `dt < 350ms` | `wipes` | `floor_tp` (`\|dph\|>0.18`) | `arc_tp` (`\|ddist\|>0.14`) | Min Match (`diag_37/38` / Overall) | `max_cpu95` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 144 | 1523 | 28 | 0 | 108 | 4397 | 4962 | — / 88.2% | 2.13ms |
+| **`v02` (V0.5 default)** | 144 | **0** | **0** | **0** | **40 (-63.0%)** | **69 (-98.4%)** | **4944** | **99.46%–100.0% / 87.6%** | **2.27ms** |
+
+  - `diag_37..38` summary: `wipes: 7 -> 6`, `floor_tp: 530 -> 6 (-98.9%)`; full-round replay held `6/8` `arc bw` early fails (`291109 F1/F3`, `253306 F3`, `495048 F1/F2`, `440190 F1`) and delayed `361627 F1` / `291109 F2` by `+34–35 ms`. Verification suite: `pytest -q -m "not gui"` (`326 passed, 2 skipped, 32 deselected in 14.37s`), `--check-jump-model-only --backend directml` (`passed: true, onnx-directml, torch_imported: false`), and `--backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`).

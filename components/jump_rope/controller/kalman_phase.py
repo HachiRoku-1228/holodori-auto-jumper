@@ -551,6 +551,46 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
         elif family != "arc":
             self._arc_y_ring.clear()
 
+        # V0.5: Closed-loop top-of-arc stall hold-back when blue_wind has just ended
+        # (blue_age_ms >= 450ms, blue_score <= 0.32, y_top <= 0.15, ec > 95ms, 1.20 <= f < 1.65).
+        # Verified across 43 rounds (diag_31..38): rescues 8/10 blue_wind->brake early-land
+        # failures cleanly (126-147ms margin) while keeping min OK margin = 69.0ms (p05 = 86.7ms).
+        blue_age_ms = (
+            getattr(self._turner_vfx, "blue_age_ms", None)
+            if self._turner_vfx is not None
+            else None
+        )
+        blue_score = (
+            float(getattr(self._turner_vfx, "blue_score", 0.0) or 0.0)
+            if self._turner_vfx is not None
+            else 0.0
+        )
+        eff_freq_arc = float(d.frequency_hz or k_freq or 0.0)
+        bw_ending_arc = bool(
+            family == "arc"
+            and 1.20 <= eff_freq_arc < 1.65
+            and blue_wind
+            and blue_age_ms is not None
+            and float(blue_age_ms) >= 450.0
+            and blue_score <= 0.32
+        )
+        if (
+            d.jump
+            and bw_ending_arc
+            and d.reason in (
+                "repair_window_supported",
+                "arc_reservation_due",
+                "v01_occlusion_carry",
+                "v02_kalman_mode_flip_rescue",
+            )
+            and y_top is not None
+            and float(y_top) <= 0.15
+            and ec_now is not None
+            and float(ec_now) > 95.0
+        ):
+            diag["v05_arc_bw_brake_hold"] = True
+            d = replace(d, jump=False, reason="v05_arc_bw_brake_hold")
+
         eff_freq_hold = d.frequency_hz or k_freq
         ec_hold = diag.get("event_center_ms")
         ec_safe_for_high = ec_hold is None or float(ec_hold) >= 140.0
@@ -623,6 +663,8 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             hold_ms = round(float(self.config.get("red_fire_high_hold_ms", 100.0)), 2)
         else:
             hold_ms = compute_hold_ms(eff_freq_hold, family, self.config)
+        if d.jump and bw_ending_arc and hold_ms < 25.0:
+            hold_ms = 25.0
         diag["recommended_hold_ms"] = hold_ms
         diag["turner_vfx_red_fire"] = red_fire
         diag["turner_vfx_blue_wind"] = blue_wind

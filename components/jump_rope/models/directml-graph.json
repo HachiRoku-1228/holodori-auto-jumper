@@ -1,6 +1,6 @@
 {
-  "source_sha256": "6969ab20947c073d0f0a75ce6477b75ad16f954f23b8f1954d2af5bc6cda6275",
-  "target_sha256": "447e409dcb27ec70297a6c52804cb560c282a1597ea5048bc2c1bbdddb104869",
+  "source_sha256": "3746cfbc545c979837d914278136f965cfe01a8dbf74e30603a14df649121889",
+  "target_sha256": "5c091addf20319fac07f9b605681164519959b36a5a734d3cc5960d1e0280acd",
   "unchanged_initializers": 204,
   "all_initializer_bytes_equal": true,
   "replaced_nodes": [
@@ -8,7 +8,7 @@
   ],
   "integer_input_bound": [
     0,
-    16799
+    10079
   ],
   "divisor": 2,
   "retrained": true

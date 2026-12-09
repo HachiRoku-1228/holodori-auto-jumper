@@ -98,3 +98,27 @@ def test_cuda_mask_isolated_only_for_dml_session_creation_and_restored(monkeypat
         with pytest.raises(RuntimeError):DirectMLRopeDetector('unused')
     else:DirectMLRopeDetector('unused')
     assert os.environ['CUDA_VISIBLE_DEVICES']=='-1'
+
+
+def test_rectangular_384x640_letterbox_and_directml_contract(monkeypatch):
+    import onnxruntime as ort
+    from model_runtime import letterbox,packed_letterbox_into
+
+    image=np.full((720,1280,3),200,np.uint8)
+    tensor,(scale,left,top,w,h)=letterbox(image,(384,640))
+    assert tensor.shape==(1,3,384,640)
+    assert (w,h)==(1280,720) and scale==0.5 and left==0 and top==12
+
+    bgr=np.empty((384,640,3),np.uint8);rgb=np.empty((384,640,3),np.uint8)
+    assert packed_letterbox_into(image,(384,640),bgr,rgb)==(scale,left,top,w,h)
+    expected=np.ascontiguousarray(rgb.transpose(2,0,1)[None],dtype=np.float32)/255.0
+    assert np.allclose(tensor,expected)
+
+    monkeypatch.setattr(gpu_adapters,'hardware_adapters',lambda:[dict(device_id=0,name='GPU')])
+    monkeypatch.setattr(ort,'get_available_providers',lambda:['DmlExecutionProvider'])
+    monkeypatch.setattr(ort,'InferenceSession',lambda *_a,**_k:SimpleNamespace(
+        disable_fallback=lambda:None,get_providers=lambda:['DmlExecutionProvider'],
+        get_inputs=lambda:[SimpleNamespace(name='images',shape=[1,3,384,640],type='tensor(float)')],
+        get_outputs=lambda:[SimpleNamespace(name='output0')]))
+    det=DirectMLRopeDetector('unused')
+    assert det.size==(384,640)

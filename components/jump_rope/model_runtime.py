@@ -11,14 +11,29 @@ class Detection:
     confidence: float
     class_id: int = 0
 
+
+def _normalize_hw(size: int | tuple[int, int]) -> tuple[int, int]:
+    """Normalize scalar or (H, W) model input dimension into validated stride-32 (height, width)."""
+    if isinstance(size, int):
+        hw = (int(size), int(size))
+    elif isinstance(size, (tuple, list)) and len(size) == 2:
+        hw = (int(size[0]), int(size[1]))
+    else:
+        raise ValueError(f'Expected int or 2-tuple (H, W) size, received {size!r}')
+    if hw[0] <= 0 or hw[1] <= 0 or hw[0] % 32 != 0 or hw[1] % 32 != 0:
+        raise ValueError(f'Model dimensions must be positive multiples of 32, received {hw}')
+    return hw
+
+
 def letterbox(image,size):
     if image.ndim!=3 or image.shape[2]!=3 or image.dtype!=np.uint8 or min(image.shape[:2])<1:
         raise ValueError('Expected a nonempty uint8 BGR image')
+    in_h,in_w=_normalize_hw(size)
     h,w=image.shape[:2]
-    scale=min(size/w,size/h)
+    scale=min(in_w/w,in_h/h)
     nw,nh=round(w*scale),round(h*scale)
-    left,top=(size-nw)//2,(size-nh)//2
-    canvas=np.full((size,size,3),114,np.uint8)
+    left,top=(in_w-nw)//2,(in_h-nh)//2
+    canvas=np.full((in_h,in_w,3),114,np.uint8)
     canvas[top:top+nh,left:left+nw]=cv2.resize(image,(nw,nh),interpolation=cv2.INTER_LINEAR)
     tensor=np.ascontiguousarray(canvas[:,:,::-1].transpose(2,0,1)[None],dtype=np.float32)/255.
     return tensor,(scale,left,top,w,h)
@@ -28,10 +43,11 @@ def packed_letterbox_into(image,size,bgr,rgb):
     """Same resize/padding as letterbox; reuse uint8 storage, leave normalization to GPU."""
     if image.ndim!=3 or image.shape[2]!=3 or image.dtype!=np.uint8 or min(image.shape[:2])<1:
         raise ValueError('Expected a nonempty uint8 BGR image')
-    if bgr.shape!=(size,size,3) or rgb.shape!=bgr.shape or bgr.dtype!=np.uint8 or rgb.dtype!=np.uint8:
+    in_h,in_w=_normalize_hw(size)
+    if bgr.shape!=(in_h,in_w,3) or rgb.shape!=bgr.shape or bgr.dtype!=np.uint8 or rgb.dtype!=np.uint8:
         raise ValueError('Packed buffers must match uint8 model dimensions')
-    h,w=image.shape[:2];scale=min(size/w,size/h)
-    nw,nh=round(w*scale),round(h*scale);left,top=(size-nw)//2,(size-nh)//2
+    h,w=image.shape[:2];scale=min(in_w/w,in_h/h)
+    nw,nh=round(w*scale),round(h*scale);left,top=(in_w-nw)//2,(in_h-nh)//2
     bgr.fill(114)
     window=bgr[top:top+nh,left:left+nw]
     resized=cv2.resize(image,(nw,nh),dst=window,interpolation=cv2.INTER_LINEAR)
@@ -57,7 +73,7 @@ class DirectMLRopeDetector:
     """Hardware DirectML only: reject CPU graph placement and EP retry."""
     backend = 'onnx-directml'
 
-    def __init__(self, weights, *, size=640, device_id=None, confidence=.15, classes=(0,1),profile_prefix=None):
+    def __init__(self, weights, *, size=None, device_id=None, confidence=.15, classes=(0,1),profile_prefix=None):
         import os
         import onnxruntime as ort
         import threading
@@ -68,7 +84,7 @@ class DirectMLRopeDetector:
         if device_id is not None:adapters=[a for a in adapters if a['device_id']==device_id]
         if not adapters:raise RuntimeError('No DirectX 12 hardware GPU is available; CPU inference is disabled')
         self.adapter=adapters[0]
-        self.size,self.confidence,self.classes=size,confidence,tuple(classes)
+        self.confidence,self.classes=confidence,tuple(classes)
         options=ort.SessionOptions()
         options.enable_mem_pattern=False
         options.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
@@ -91,8 +107,14 @@ class DirectMLRopeDetector:
             raise RuntimeError('DirectML initialization failed; refusing CPU inference')
         self._lock=threading.Lock()
         inputs=self.session.get_inputs();outputs=self.session.get_outputs()
-        if len(inputs)!=1 or len(outputs)!=1 or inputs[0].shape!=[1,3,size,size] or inputs[0].type!='tensor(float)':
-            raise ValueError('Expected one FP32 [1,3,640,640] model input and one output')
+        in_shape=list(inputs[0].shape) if len(inputs)==1 else []
+        if (len(inputs)!=1 or len(outputs)!=1 or len(in_shape)!=4
+                or in_shape[0]!=1 or in_shape[1]!=3 or inputs[0].type!='tensor(float)'):
+            raise ValueError('Expected one FP32 [1,3,H,W] model input and one output')
+        in_hw=_normalize_hw((in_shape[2],in_shape[3]))
+        if size is not None and _normalize_hw(size)!=in_hw:
+            raise ValueError(f'Model input shape {in_hw} does not match expected size {size}')
+        self.size=in_hw
         self.input_name=inputs[0].name
 
     def observe(self,frame,*,already_cropped=True):
@@ -109,7 +131,7 @@ class DirectMLRopeDetector:
 
 class RopeDetector:
     backend = 'tensorrt-fp16'
-    def __init__(self,weights,*,device='cuda:0',size=640,threads=2,confidence=.15,classes=(0,1),fast_preprocess=True,precision='fp16'):
+    def __init__(self,weights,*,device='cuda:0',size=None,threads=2,confidence=.15,classes=(0,1),fast_preprocess=True,precision='fp16'):
         import ctypes as C
         import threading
         from pathlib import Path
@@ -121,7 +143,7 @@ class RopeDetector:
         self.driver=None;self.buffers={};self.rgb=None;self.preprocessor=None
         self.stream=C.c_void_p();self.context=self.engine=self.trt_runtime=None
         self._lock=threading.RLock();self.closed=False
-        self.size,self.confidence,self.classes=size,confidence,tuple(classes)
+        self.confidence,self.classes=confidence,tuple(classes)
         self.precision=precision;self.backend='tensorrt-'+precision
         try:
             self.driver=CudaDriver(device=int(device.split(':')[1]))
@@ -147,14 +169,19 @@ class RopeDetector:
                 if len(inputs)!=1 or len(outputs)!=1:raise ValueError('Expected one input and one output')
                 self.input_name,self.output_name=inputs[0],outputs[0]
                 source=self.buffers[self.input_name]
-                if source.array.shape!=(1,3,size,size) or source.array.dtype!=np.float32:
-                    raise ValueError('Expected FP32 [1,3,640,640] input')
+                in_shape=source.array.shape
+                if len(in_shape)!=4 or in_shape[0]!=1 or in_shape[1]!=3 or source.array.dtype!=np.float32:
+                    raise ValueError('Expected FP32 [1,3,H,W] input')
+                in_hw=_normalize_hw((in_shape[2],in_shape[3]))
+                if size is not None and _normalize_hw(size)!=in_hw:
+                    raise ValueError(f'Engine input shape {in_hw} does not match expected size {size}')
+                self.size=in_hw
                 result=self.buffers[self.output_name]
                 if result.array.shape!=(1,300,6) or result.array.dtype!=np.float32:
                     raise ValueError('Expected FP32 end-to-end [1,300,6] output')
-                self.rgb=Buffer(self.driver,(size,size,3),np.uint8)
+                self.rgb=Buffer(self.driver,(in_hw[0],in_hw[1],3),np.uint8)
                 self.preprocessor=PackedPreprocessor(self.driver)
-                self.packed_bgr=np.empty((size,size,3),np.uint8)
+                self.packed_bgr=np.empty((in_hw[0],in_hw[1],3),np.uint8)
         except BaseException:
             self.close();raise
 
@@ -164,7 +191,7 @@ class RopeDetector:
             if self.closed:raise RuntimeError('TensorRT runtime is closed')
             transform=packed_letterbox_into(frame,self.size,self.packed_bgr,self.rgb.array)
             self.driver.call('cuMemcpyHtoDAsync_v2',self.rgb.device,self.rgb.host,self.rgb.nbytes,self.stream)
-            self.preprocessor.launch(self.rgb.device.value,self.buffers[self.input_name].device.value,self.size*self.size,self.stream)
+            self.preprocessor.launch(self.rgb.device.value,self.buffers[self.input_name].device.value,self.size[0]*self.size[1],self.stream)
             ready=time.perf_counter_ns()
             if not self.context.execute_async_v3(stream_handle=self.stream.value):raise RuntimeError('TensorRT execution failed')
             target=self.buffers[self.output_name]

@@ -4,7 +4,7 @@ from pathlib import Path
 import onnx
 from onnx import helper,TensorProto,numpy_helper
 
-SOURCE_SHA256='6969ab20947c073d0f0a75ce6477b75ad16f954f23b8f1954d2af5bc6cda6275'
+SOURCE_SHA256='3746cfbc545c979837d914278136f965cfe01a8dbf74e30603a14df649121889'
 
 
 def prepare(root):
@@ -18,7 +18,7 @@ def prepare(root):
         divisor=by[n.input[1]]
         assert divisor.op_type=='Constant'
         assert numpy_helper.to_array(divisor.attribute[0].t).item()==2
-        # This frozen 640x640 two-class head constructs indices in [0,16799].
+        # This frozen 384x640 two-class head constructs indices in [0,10079].
         # Every value is exactly representable in FP32. Division by two, floor,
         # multiplication and subtraction are exact throughout that range.
         a,b=n.input;prefix=n.name+'/directml';af=prefix+'/x';bf=prefix+'/y'
@@ -38,7 +38,7 @@ def prepare(root):
     onnx.checker.check_model(model);onnx.save(model,str(target))
     receipt=dict(source_sha256=SOURCE_SHA256,target_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
                  unchanged_initializers=len(original),all_initializer_bytes_equal=True,replaced_nodes=changes,
-                 integer_input_bound=[0,16799],divisor=2,retrained=True)
+                 integer_input_bound=[0,10079],divisor=2,retrained=True)
     (root/'models/directml-graph.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
     return receipt
 

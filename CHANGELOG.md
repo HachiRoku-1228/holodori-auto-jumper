@@ -2,7 +2,21 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.4.5 (`v02_arc_whip_rescue` `pvb`/`kt<=405` + Slow `HALF_A` Kalman Accel + Surgical `3a/3b/3c` Braking `100ms` Hold)
+### V0.5 (Lossless Rectangular `384×640` Perception [-40% FLOPs] + `v05_arc_bw_brake_hold` — Following Phase C.6 First Roboco `999`)
+- **Phase C.6 V0.4.5 Live Benchmark (`diag_37..38`, 10 valid rounds):**
+  - Kanade (`diag_37`, `n=6`): `634, 999, 366, 999 (endH=2), 303, 982` (`mean=713.83, med=808.0, 50%>=982, 33.3% 999`); Roboco (`diag_38`, `n=4`): `412, 999, 281, 947` (**First ever Roboco `999`-cap hit**, `mean=659.75, med=679.5, 50%>=947`). Decomposed the `29` heart losses into `8/29` `arc` `blue_wind`-ending top-of-arc brakes and `5/29` `>50 ms` host/GPU frame stalls under `~90%` combined GPU load (`640×640` square letterbox wasting `43.75%` gray padding on 16:9 frames).
+- **Lossless Rectangular `384×640` Runtime & `CandB_384_rect` Model (`components/jump_rope/model_runtime.py`, `models/rope.*`, `tools/prepare_directml_model.py`):**
+  - Generalized `_normalize_hw`, `letterbox`, `packed_letterbox_into`, `DirectMLRopeDetector`, and `RopeDetector` (`size=None` auto-detects `(in_h, in_w)` stride-32 shapes and launches `PackedPreprocessor` with `H*W` pixels).
+  - Promoted 10-epoch `rect=True` fine-tuned `384×640` YOLO26n (`3.2` vs `5.3 GFLOPs` [-39.6%], `val mAP50=0.995, mAP50-95=0.954, visible_rope mAP50-95=0.963`, `end2end=True` `[1,3,384,640]->[1,300,6]`, `204` initializers, `/model.23/Mod` `integer_input_bound=[0, 10079]`):
+    - `HARD_17`: **`17/17` (`miss_or_shrunk 4 -> 1`, `IoU 0.6595 -> 0.7725`, `wr 0.8760 -> 0.9369`, `conf 0.6381 -> 0.7549`)**
+    - `990` JPGs: **`rope 956 -> 976`, `marker 988 -> 989`, DirectML `P50 12.07 -> 7.52 ms (-37.7%)`, `P95 12.71 -> 7.99 ms`**
+    - `CLEAN_260`: **`260/260 (100%)` rope & marker (`IoU_vs_V04=0.9552`, `cy_diff=1.355 px`)**
+    - Parity & TRT FP16: DirectML top-2 diff `1.5259e-5`; TRT 10.13 FP16 total `P50/P95/P99 = 4.000/9.264/21.103 ms` (`-14.8%` vs V0.4 `4.694/9.680/23.338 ms`); `diag_26` failure-window misses `6 -> 1 (-83.3%)`.
+- **Closed-Loop `v05_arc_bw_brake_hold` + `25 ms` Floor (`components/jump_rope/controller/kalman_phase.py`):**
+  - Added top-of-arc hold-back (`family == "arc"`, `1.20 <= eff_freq_arc < 1.65`, `blue_wind`, `blue_age_ms >= 450.0`, `blue_score <= 0.32`, `y_top <= 0.15`, `ec_now > 95.0`) across `repair_window_supported`, `arc_reservation_due`, `v01_occlusion_carry`, and `v02_kalman_mode_flip_rescue`, plus `hold_ms >= 25.0` release floor when `bw_ending_arc` is active (`8/8` targeted `diag_37..38` fails rescued in 12s-warmed replay, `0` late jumps across 248 held OK jumps in 43 rounds with `min_margin = 69.0 ms`).
+- **Verification:** Added tests in `tests/test_v03_dynamic.py` and `tests/test_directml_contract.py` (**`326 passed, 2 skipped, 32 deselected in 14.37s`**), verified `--check-jump-model-only --backend directml` (`passed: true, onnx-directml, torch_imported: false`), `--backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`), and full **144-round** `tools/replay_ab.py` (`early_floor=0`, `early_arc=0`, `dt<350=0`, `wipes: 108->40 (-63.0%)`, `floor_tp: 4397->69 (-98.4%)`, `min_match=87.6%`, `diag_37..38 match=99.46%–100.0%`).
+
+### V0.4.5 (`ce7f6a1` — `v02_arc_whip_rescue` `pvb`/`kt<=405` + Slow `HALF_A` Kalman Accel + Surgical `3a/3b/3c` Braking `100ms` Hold)
 - **Confirmed-descent `partial_visible_bounds` & high-lag `kt <= 405 ms` `whip` rescue (`components/jump_rope/controller/kalman_phase.py`):**
   - Enabled `v02_arc_whip_rescue` on `partial_visible_bounds` strictly when preceded by confirmed descent (`prev_last_y_60ms >= 0.18`, `y_top >= 0.40`, `dy_90ms >= 0.22`, `family_mass >= 0.85`, `kt <= 345 ms`) so single-frame `pvb` overhead glitches stay blocked, and extended lag ceiling to `345 < k_tte_ms <= 405` when `ec <= 260, y_top >= 0.42, dy_90ms >= 0.25, family_mass >= 0.90` (rescues `4/4` V0.4.4 `whip` failures: `222225 F1`, `503339 F2`, `415137 F2`, `738456 F1` with `0` FP across 32 rounds `diag_31..36`).
 - **Symmetric slow `floor HALF_A` Kalman acceleration rescue (`components/jump_rope/controller/kalman_phase.py`):**

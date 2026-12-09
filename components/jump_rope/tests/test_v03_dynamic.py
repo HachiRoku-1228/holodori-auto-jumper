@@ -1696,3 +1696,82 @@ def test_v045_floor_brake_high_hold_branches_and_guards(monkeypatch):
     monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(425.0, 0.52, 0.52, "v01_floor_half_b_lead"))
     d_3c_neg = pol.observe(obs, t3b + 17_000_000, (540, 960), now_ns=t3b + 22_000_000)
     assert d_3c_neg.hold_ms == 25.0
+
+
+def test_v05_arc_blue_wind_ending_top_stall_hold_and_25ms_floor(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    ev_arc = float(pol.events[arc_idx][0])
+    obs = Observation(
+        features=np.array(pol.templates[arc_idx][18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+
+    def make_fake(y_top_val: float, ec_val: float, freq_val: float):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = arc_idx
+            self.last_diagnostic = {
+                "family": "arc",
+                "family_mass": 0.99,
+                "mode_mass": 0.99,
+                "event_center_ms": ec_val,
+                "motion_range": 0.05,
+                "motion_minimum": 0.008,
+                "used_current_observation": True,
+                "fsm_state": "READY_GROUNDED",
+                "features": [y_top_val, 0.56, 0.25, 0.78],
+            }
+            return BoxDecision(
+                True,
+                "repair_window_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="arc",
+                phase=(ev_arc - (ec_val / 1000.0) * freq_val) % 1.0,
+                frequency_hz=freq_val,
+                observation_quality="visible",
+            )
+        return _fake
+
+    # Seed coherent Kalman tracking so braking hold doesn't trigger independently
+    t = 1_000_000_000
+    for k in range(8):
+        pol.kalman.step(t + k * 17_000_000, "arc", (ev_arc - 0.14 * 1.44 + (k - 7) * 1.44 * 0.017) % 1.0, 1.44, True, family="arc", event_phase=ev_arc)
+
+    # 1) blue_wind ending (blue_age_ms=500 >= 450, blue_score=0.25 <= 0.32), y_top=0.10 <= 0.15, ec=135 > 95, f=1.44 -> held
+    pol.set_turner_vfx(TurnerVfxState(red_fire=False, blue_wind=True, red_score=0.0, blue_score=0.25, side="right", blue_age_ms=500.0))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.10, 135.0, 1.44))
+    d_held = pol.observe(obs, t + 17_000_000, (540, 960), now_ns=t + 22_000_000)
+    assert d_held.jump is False
+    assert d_held.reason == "v05_arc_bw_brake_hold"
+
+    # 2) Descent confirmed (y_top=0.18 > 0.15) -> released with >= 25.0ms hold floor
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.18, 108.0, 1.44))
+    d_rel_y = pol.observe(obs, t + 34_000_000, (540, 960), now_ns=t + 39_000_000)
+    assert d_rel_y.jump is True
+    assert d_rel_y.reason == "repair_window_supported"
+    assert d_rel_y.hold_ms == 25.0
+
+    # 3) Emergency ec<=95 release even at y_top=0.14 -> released with >= 25.0ms hold floor
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.14, 90.0, 1.44))
+    d_rel_ec = pol.observe(obs, t + 51_000_000, (540, 960), now_ns=t + 56_000_000)
+    assert d_rel_ec.jump is True
+    assert d_rel_ec.hold_ms == 25.0
+
+    # 4) Active blue_wind (blue_age_ms=0) or hyper-speed f=1.70 -> NOT held
+    pol.set_turner_vfx(TurnerVfxState(red_fire=False, blue_wind=True, red_score=0.0, blue_score=0.25, side="right", blue_age_ms=0.0))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.10, 135.0, 1.44))
+    assert pol.observe(obs, t + 68_000_000, (540, 960), now_ns=t + 73_000_000).jump is True
+
+    pol.set_turner_vfx(TurnerVfxState(red_fire=False, blue_wind=True, red_score=0.0, blue_score=0.25, side="right", blue_age_ms=550.0))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.10, 135.0, 1.70))
+    d_hyper = pol.observe(obs, t + 85_000_000, (540, 960), now_ns=t + 90_000_000)
+    assert d_hyper.jump is True
+    assert d_hyper.hold_ms < 25.0
