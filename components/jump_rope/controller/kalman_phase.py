@@ -380,6 +380,32 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                 diag["v02_kalman_half_b_accel"] = True
                 d = replace(d, jump=True, reason="v02_kalman_half_b_accel")
 
+        # V0.4.5: Symmetric Kalman acceleration trigger on slow HALF_A floor (ec - kt >= 80ms)
+        if (
+            not d.jump
+            and d.reason == "repair_window_not_supported"
+            and diag.get("fsm_state") == "READY_GROUNDED"
+            and self.armed
+            and family == "floor"
+            and d.phase is not None
+            and (float(d.phase) < 0.20 or float(d.phase) >= 0.95)
+            and 0.30 <= (d.frequency_hz or 0.0) < 0.55
+            and self.kalman.good_updates >= 6
+            and k_tte_ms is not None
+            and diag.get("used_current_observation")
+            and diag.get("family_mass", 0.0) >= 0.90
+            and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
+        ):
+            ec_val = diag.get("event_center_ms")
+            if (
+                ec_val is not None
+                and 268.95 < ec_val <= 335.0
+                and 110.0 <= k_tte_ms <= 225.0
+                and (ec_val - k_tte_ms) >= 80.0
+            ):
+                diag["v02_kalman_half_a_accel"] = True
+                d = replace(d, jump=True, reason="v02_kalman_half_a_accel")
+
         # Kalman occlusion bridge when template pure prediction timed out (up to 300ms on fast arc, 220ms else)
         carry_limit_ns = (
             300_000_000
@@ -461,17 +487,45 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                     diag["v02_kalman_window_rescue"] = True
                     d = replace(d, jump=True, reason="v02_kalman_window_rescue")
 
-        # V0.4.4: Occlusion-bridged rapid arc whip deep-drop rescue (90ms lookback, y>=0.36 fast plunge, kt<=345ms)
+        # V0.4.5: Occlusion-bridged rapid arc whip deep-drop rescue (visible / confirmed-descent pvb / high-lag kt<=405)
         prev_min_y_90ms = min(
             (yv for ts, yv in self._arc_y_ring if 0 < (int(stamp) - ts) <= 90_000_000),
             default=None,
         )
+        recent_60ms = [yv for ts, yv in self._arc_y_ring if 0 < (int(stamp) - ts) <= 60_000_000]
+        prev_last_y_60ms = recent_60ms[-1] if recent_60ms else None
         fmass_now = diag.get("family_mass", 0.0)
         dy_90ms = (float(y_top) - prev_min_y_90ms) if (y_top is not None and prev_min_y_90ms is not None) else None
         whip_depth_ok = y_top is not None and dy_90ms is not None and (
             (float(y_top) >= 0.36 and fmass_now >= 0.85 and dy_90ms >= 0.18)
             or (float(y_top) >= 0.39 and fmass_now >= 0.78 and dy_90ms >= 0.12)
             or (float(y_top) >= 0.44 and fmass_now >= 0.70 and dy_90ms >= 0.12)
+        )
+        pvb_confirmed_descent = (
+            d.observation_quality == "partial_visible_bounds"
+            and prev_last_y_60ms is not None
+            and prev_last_y_60ms >= 0.18
+        )
+        whip_pvb_ok = bool(
+            pvb_confirmed_descent
+            and y_top is not None
+            and dy_90ms is not None
+            and float(y_top) >= 0.40
+            and dy_90ms >= 0.22
+            and fmass_now >= 0.85
+            and (k_tte_ms is None or k_tte_ms <= 345.0)
+        )
+        whip_high_kt_ok = bool(
+            (d.observation_quality == "visible" or pvb_confirmed_descent)
+            and y_top is not None
+            and dy_90ms is not None
+            and float(y_top) >= 0.42
+            and dy_90ms >= 0.25
+            and fmass_now >= 0.90
+            and ec_now is not None
+            and 35.0 <= ec_now <= 260.0
+            and k_tte_ms is not None
+            and 345.0 < k_tte_ms <= 405.0
         )
         if (
             not d.jump
@@ -480,12 +534,14 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and self.armed
             and family == "arc"
             and diag.get("used_current_observation")
-            and d.observation_quality == "visible"
-            and whip_depth_ok
+            and (
+                (d.observation_quality == "visible" and whip_depth_ok and (k_tte_ms is None or k_tte_ms <= 345.0))
+                or whip_pvb_ok
+                or whip_high_kt_ok
+            )
             and diag.get("motion_range", 0.0) >= diag.get("motion_minimum", 1.0)
             and ec_now is not None
             and 35.0 <= ec_now <= 295.0
-            and (k_tte_ms is None or k_tte_ms <= 345.0)
         ):
             diag["v02_arc_whip_rescue"] = True
             d = replace(d, jump=True, reason="v02_arc_whip_rescue")
@@ -504,6 +560,12 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
             and 0.45 <= float(d.phase) < 0.78
             and eff_freq_hold is not None
         )
+        is_half_a_floor = bool(
+            family == "floor"
+            and d.phase is not None
+            and (float(d.phase) < 0.25 or float(d.phase) >= 0.90)
+            and eff_freq_hold is not None
+        )
         has_red_vfx = bool(red_fire or red_score >= 0.05)
         red_fire_floor_extra_brake = bool(
             is_half_b_floor
@@ -520,16 +582,53 @@ class V02KalmanPolicy(OptimizedJumpPolicy):
                 or (has_red_vfx and 0.73 <= float(eff_freq_hold) < 0.76)
             )
         )
+        floor_v045_high_brake = bool(
+            (
+                # Branch 3a: HALF_B 0.66-0.76 blue_wind surge-to-brake (ec - kt >= 40ms, min next_dt=673ms)
+                is_half_b_floor
+                and ec_safe_for_high
+                and 0.66 <= float(eff_freq_hold) < 0.76
+                and blue_wind
+                and ec_hold is not None
+                and k_tte_ms is not None
+                and (float(ec_hold) - float(k_tte_ms)) >= 40.0
+            )
+            or (
+                # Branch 3b: HALF_A 0.78-1.15 red_fire confirmed decel (kt - ec >= 20ms, min next_dt=764ms)
+                is_half_a_floor
+                and ec_safe_for_high
+                and has_red_vfx
+                and 0.78 <= float(eff_freq_hold) < 1.15
+                and self.kalman.rejected_streak == 0
+                and k_freq is not None
+                and k_freq >= 0.70
+                and ec_hold is not None
+                and k_tte_ms is not None
+                and (float(k_tte_ms) - float(ec_hold)) >= 20.0
+            )
+            or (
+                # Branch 3c: Slow HALF_B v01_floor_half_b_lead under heavy red_fire decel (min next_dt=1015ms)
+                is_half_b_floor
+                and d.reason == "v01_floor_half_b_lead"
+                and ec_hold is not None
+                and k_tte_ms is not None
+                and float(ec_hold) >= 400.0
+                and (float(k_tte_ms) - float(ec_hold)) >= 10.0
+                and red_score >= 0.22
+            )
+        )
         if red_fire_floor_extra_brake:
             hold_ms = round(float(self.config.get("red_fire_extra_high_hold_ms", 115.0)), 2)
-        elif floor_half_b_high_brake:
+        elif floor_half_b_high_brake or floor_v045_high_brake:
             hold_ms = round(float(self.config.get("red_fire_high_hold_ms", 100.0)), 2)
         else:
             hold_ms = compute_hold_ms(eff_freq_hold, family, self.config)
         diag["recommended_hold_ms"] = hold_ms
         diag["turner_vfx_red_fire"] = red_fire
         diag["turner_vfx_blue_wind"] = blue_wind
-        diag["v041_floor_brake_high_jump"] = bool(red_fire_floor_extra_brake or floor_half_b_high_brake)
+        diag["v041_floor_brake_high_jump"] = bool(
+            red_fire_floor_extra_brake or floor_half_b_high_brake or floor_v045_high_brake
+        )
         diag["kalman_rejected_streak"] = self.kalman.rejected_streak
         if d.jump:
             return replace(d, hold_ms=hold_ms)

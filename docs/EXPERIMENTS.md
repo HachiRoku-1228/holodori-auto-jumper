@@ -188,3 +188,20 @@ Run via `tools/replay_ab.py --policies baseline v02 --workers 8`:
   - **Gate 2 (Clean Anchors, `n=260`):** `rope_det_pct = 99.62%`, `marker_det_pct = 100.0%`, `mean_cy_diff_px = 1.4113 px`, `mean_iou_vs_base = 0.9487`.
   - **Gate 3 (Dual-Backend & TRT FP16 Latency):** `DirectMLRopeDetector` vs FP32 ONNX top-detection `max_diff = 1.53e-5`; TensorRT 10.13 FP16 `total_ms` **`P50 = 4.012 ms / P95 = 5.204 ms / P99 = 8.062 ms`** (`inference_ms P50 = 3.176 ms`).
   - **Gate 4 (`diag_26` Roboco Failure Sequences):** `402850` (`75f`) `rope_misses: 9 -> 1 (-88.9%)`, `076578` (`76f`) `8 -> 2 (-75.0%)`, `635292` (`74f`) `15 -> 3 (-80.0%)` (combined `32 -> 6`, **`-81.3%`**).
+
+## 12. Full 134-Round Offline A/B Replay (V0.4.5 across `diag_04..diag_36`) & V0.4.4 Live Validation
+Run via `tools/replay_ab.py --policies baseline v02 --workers 8`:
+
+| Policy | Valid Rounds | `early_floor_res` | `early_arc_res` | `dt < 350ms` | `wipes` | `floor_tp` (`\|dph\|>0.18`) | `arc_tp` (`\|ddist\|>0.14`) | Min Match (`diag_35/36` / Overall) | `max_cpu95` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 134 | 1335 | 27 | 0 | 101 | 3867 | 4388 | — / 88.2% | 2.04ms |
+| **`v02` (V0.4.5 default)** | 134 | **0** | **0** | **0** | **33 (-67.3%)** | **63 (-98.4%)** | **4379** | **99.6%–100.0% / 87.6%** | **2.19ms** |
+
+- **V0.4.4 Live Outcome (`diag_35..36`, 10 rounds):**
+  - Kanade (`diag_35`, `n=6`): `827, 973, 757, 999, 558, 999` (`mean=852.17, med=900.0, std=175.47, 100%>=558, 83.3%>=750, 33.3% 999`).
+  - Roboco (`diag_36`, `n=4`): `934, 624, 620, 674` (`mean=713.00, med=649.0, std=149.37, 100%>=620`, new PB `934`).
+  - Live mechanic survival across all 10 rounds: `h100 = 120/120 (100.0%)`, `h115 = 15/15 (100.0%)`, `v02_arc_teleport_hold = 33/33 (100.0%)`.
+- **V0.4.5 32-Round Ablation (`diag_31..36`) & Failure-Window Verification:**
+  - `Fix 1` (`v02_arc_whip_rescue` `pvb` w/ `prev_last_y_60ms >= 0.18` + `kt <= 405`): `5` events (`418469`, `415137 F2`, `222225 F1`, `738456 F1`, `503339 F2`), `0` false positives; all 4 V0.4.4 targets rescued in both 12s-warmed and full-round replay.
+  - `Fix 2` (`v02_kalman_half_a_accel`): `22` events across 32 rounds (`2` fail rescues `162253 F2`, `702506 F3`, `18` `<=40 ms` pre-click, `min dt = 51.6 ms`, `0` early lands); both targets rescued cleanly in both 12s-warmed and full-round replay.
+  - `Fix 3` (`floor` braking `100.0 ms`): Branch 3a (`n=14, min OK next_dt=673 ms`), Branch 3b (`n=5, min OK next_dt=764 ms`, coherent `rs==0 & kf>=0.70`), Branch 3c (`n=15, min OK next_dt=1015 ms`). Upgrades `463270 F2`, `222225 F2`, `702506 F1`, `151281 F1` to `100.0 ms` in full replay (`415137 F1/F3` shift 1 frame earlier in live timing vs offline `model_ms` clock).

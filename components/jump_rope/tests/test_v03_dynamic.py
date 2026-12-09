@@ -1339,3 +1339,360 @@ def test_v044_arc_whip_rescue_handles_lagging_kalman_up_to_345ms_and_y036_fast_p
     t2_next = t2_prev + 17_000_000
     monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.37, 248.6, (ev_arc - 0.25) % 1.0, fm=0.95))
     assert pol.observe(obs, t2_next, (540, 960), now_ns=t2_next + 5_000_000).jump is False
+
+
+def test_v045_arc_whip_rescue_pvb_confirmed_descent_and_blocks_single_frame_glitch(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    ev_arc = float(pol.events[arc_idx][0])
+    obs = Observation(
+        features=np.array(pol.templates[arc_idx][18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+
+    def make_fake(y_top_val: float, ec_val: float, ph_val: float, oq: str, fm: float = 0.99):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = arc_idx
+            self.last_diagnostic = {
+                "family": "arc",
+                "family_mass": fm,
+                "mode_mass": fm,
+                "event_center_ms": ec_val,
+                "motion_range": 0.05,
+                "motion_minimum": 0.008,
+                "used_current_observation": True,
+                "fsm_state": "READY_GROUNDED",
+                "features": [y_top_val, 0.56, 0.25, 0.78],
+            }
+            return BoxDecision(
+                False,
+                "repair_window_not_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="arc",
+                phase=ph_val,
+                frequency_hz=1.00,
+                observation_quality=oq,
+            )
+        return _fake
+
+    t = 1_000_000_000
+    for k in range(7):
+        pol.kalman.step(
+            t + k * 17_000_000,
+            "arc",
+            (ev_arc - 0.34 + k * 1.00 * 0.017) % 1.0,
+            1.00,
+            True,
+            family="arc",
+            event_phase=ev_arc,
+        )
+    t_seed = t + 7 * 17_000_000
+    # Min frame y=0.07 (40ms ago), confirmed descent y=0.20 (>=0.18, 20ms ago), then partial_visible_bounds y=0.45 -> rescued
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.07, 290.0, (ev_arc - 0.29) % 1.0, "visible", 1.00))
+    assert pol.observe(obs, t_seed, (540, 960), now_ns=t_seed + 5_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.20, 268.0, (ev_arc - 0.27) % 1.0, "visible", 1.00))
+    assert pol.observe(obs, t_seed + 20_000_000, (540, 960), now_ns=t_seed + 25_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.45, 250.0, (ev_arc - 0.25) % 1.0, "partial_visible_bounds", 0.99))
+    d_pvb = pol.observe(obs, t_seed + 40_000_000, (540, 960), now_ns=t_seed + 45_000_000)
+    assert d_pvb.jump is True
+    assert d_pvb.reason == "v02_arc_whip_rescue"
+
+    # Single-frame partial_visible_bounds glitch from y=0.08 (<0.18) must be blocked
+    t2 = 4_000_000_000
+    pol.kalman.reset()
+    pol._arc_y_ring.clear()
+    for k in range(7):
+        pol.kalman.step(
+            t2 + k * 17_000_000,
+            "arc",
+            (ev_arc - 0.34 + k * 1.00 * 0.017) % 1.0,
+            1.00,
+            True,
+            family="arc",
+            event_phase=ev_arc,
+        )
+    t2_seed = t2 + 7 * 17_000_000
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.08, 270.0, (ev_arc - 0.27) % 1.0, "visible", 1.00))
+    assert pol.observe(obs, t2_seed, (540, 960), now_ns=t2_seed + 5_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.51, 250.0, (ev_arc - 0.25) % 1.0, "partial_visible_bounds", 0.99))
+    d_glitch = pol.observe(obs, t2_seed + 18_000_000, (540, 960), now_ns=t2_seed + 23_000_000)
+    assert d_glitch.jump is False
+
+
+def test_v045_arc_whip_rescue_high_kalman_lag_and_blocks_excessive_lag(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    arc_idx = pol.names.index("arc")
+    ev_arc = float(pol.events[arc_idx][0])
+    obs = Observation(
+        features=np.array(pol.templates[arc_idx][18], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+
+    def make_fake(y_top_val: float, ec_val: float, ph_val: float):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = arc_idx
+            self.last_diagnostic = {
+                "family": "arc",
+                "family_mass": 0.99,
+                "mode_mass": 0.99,
+                "event_center_ms": ec_val,
+                "motion_range": 0.05,
+                "motion_minimum": 0.008,
+                "used_current_observation": True,
+                "fsm_state": "READY_GROUNDED",
+                "features": [y_top_val, 0.56, 0.25, 0.78],
+            }
+            return BoxDecision(
+                False,
+                "repair_window_not_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="arc",
+                phase=ph_val,
+                frequency_hz=1.00,
+                observation_quality="visible",
+            )
+        return _fake
+
+    def seed_kt(t_end: int, kt_ms: float):
+        pol.kalman.reset()
+        pol._arc_y_ring.clear()
+        ph_t = (ev_arc - (kt_ms / 1000.0) * 1.00) % 1.0
+        for k in range(8):
+            dt_s = k - 7
+            pol.kalman.step(
+                t_end + dt_s * 17_000_000,
+                "arc",
+                (ph_t + dt_s * 1.00 * 0.017) % 1.0,
+                1.00,
+                True,
+                family="arc",
+                event_phase=ev_arc,
+            )
+
+    # 1) kt ~ 388ms (<=405), ec=158ms (<=260), y_top=0.45, dy=0.31 -> rescued
+    t1 = 1_000_000_000
+    seed_kt(t1, 415.0)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.14, 340.0, (ev_arc - 0.34) % 1.0))
+    assert pol.observe(obs, t1 + 17_000_000, (540, 960), now_ns=t1 + 22_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.45, 158.0, (ev_arc - 0.16) % 1.0))
+    d_ok = pol.observe(obs, t1 + 34_000_000, (540, 960), now_ns=t1 + 39_000_000)
+    assert d_ok.jump is True
+    assert d_ok.reason == "v02_arc_whip_rescue"
+
+    # 2) kt ~ 420ms (>405) stays blocked
+    t2 = 3_000_000_000
+    seed_kt(t2, 450.0)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.14, 440.0, (ev_arc - 0.44) % 1.0))
+    assert pol.observe(obs, t2 + 17_000_000, (540, 960), now_ns=t2 + 22_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.45, 158.0, (ev_arc - 0.16) % 1.0))
+    assert pol.observe(obs, t2 + 34_000_000, (540, 960), now_ns=t2 + 39_000_000).jump is False
+
+    # 3) kt ~ 396ms (345 < kt <= 405) but ec=280ms (>260) stays blocked
+    t3 = 5_000_000_000
+    seed_kt(t3, 415.0)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.14, 340.0, (ev_arc - 0.40) % 1.0))
+    assert pol.observe(obs, t3 + 17_000_000, (540, 960), now_ns=t3 + 22_000_000).jump is False
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(0.45, 280.0, (ev_arc - 0.39) % 1.0))
+    assert pol.observe(obs, t3 + 34_000_000, (540, 960), now_ns=t3 + 39_000_000).jump is False
+
+
+def test_v045_kalman_half_a_accel_triggers_and_guards(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    flr_idx = pol.names.index("floor")
+    ev_flr = float(pol.events[flr_idx][0])
+    obs = Observation(
+        features=np.array(pol.templates[flr_idx][5], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+
+    def make_fake(ec_val: float, freq_val: float, obs_ph: float):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = flr_idx
+            self.last_diagnostic = {
+                "family": "floor",
+                "family_mass": 1.00,
+                "mode_mass": 1.00,
+                "event_center_ms": ec_val,
+                "motion_range": 0.05,
+                "motion_minimum": 0.008,
+                "used_current_observation": True,
+                "fsm_state": "READY_GROUNDED",
+                "features": [0.45, 0.56, 0.25, 0.78],
+            }
+            return BoxDecision(
+                False,
+                "repair_window_not_supported",
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="floor",
+                phase=obs_ph,
+                frequency_hz=freq_val,
+                observation_quality="visible",
+            )
+        return _fake
+
+    def seed_floor(t_end: int, kt_ms: float, k_freq: float):
+        pol.kalman.reset()
+        ph_t = (ev_flr - (kt_ms / 1000.0) * k_freq) % 1.0
+        for k in range(8):
+            dt_s = k - 7
+            pol.kalman.step(
+                t_end + dt_s * 17_000_000,
+                "floor",
+                (ph_t + dt_s * k_freq * 0.017) % 1.0,
+                k_freq,
+                True,
+                family="floor",
+                event_phase=ev_flr,
+            )
+
+    # 1) Slow HALF_A (f=0.45, phase=0.10, ec=314, kt~220 -> ec-kt=94 >= 80) -> rescued
+    t1 = 1_000_000_000
+    seed_floor(t1, 240.0, 0.85)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(314.0, 0.45, 0.10))
+    d_ok = pol.observe(obs, t1 + 17_000_000, (540, 960), now_ns=t1 + 22_000_000)
+    assert d_ok.jump is True
+    assert d_ok.reason == "v02_kalman_half_a_accel"
+
+    # 2) ec - kt < 80 (ec=314, kt~264 -> diff=50) stays blocked
+    t2 = 3_000_000_000
+    seed_floor(t2, 285.0, 0.48)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(314.0, 0.45, 0.10))
+    assert pol.observe(obs, t2 + 17_000_000, (540, 960), now_ns=t2 + 22_000_000).jump is False
+
+    # 3) f=0.62 (>= 0.55) stays blocked
+    t3 = 5_000_000_000
+    seed_floor(t3, 240.0, 0.85)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(314.0, 0.62, 0.10))
+    assert pol.observe(obs, t3 + 17_000_000, (540, 960), now_ns=t3 + 22_000_000).jump is False
+
+
+def test_v045_floor_brake_high_hold_branches_and_guards(monkeypatch):
+    cfg = control_config(0.5)
+    pol = V02KalmanPolicy("jump-rope", cfg)
+    flr_idx = pol.names.index("floor")
+    ev_flr = float(pol.events[flr_idx][0])
+    obs = Observation(
+        features=np.array(pol.templates[flr_idx][5], float),
+        valid=np.ones(4, bool),
+        rope_xyxy=(200.0, 200.0, 760.0, 320.0),
+        marker_xyxy=(490.0, 200.0, 510.0, 220.0),
+        detections=np.empty((0, 6), np.float32),
+        timings_ms={},
+    )
+    pol.armed = True
+
+    def make_fake(ec_val: float, freq_val: float, obs_ph: float, reason: str):
+        def _fake(self, frame, s, shape, *, now_ns=None):
+            self.mode = flr_idx
+            self.last_diagnostic = {
+                "family": "floor",
+                "family_mass": 1.00,
+                "mode_mass": 1.00,
+                "event_center_ms": ec_val,
+                "motion_range": 0.05,
+                "motion_minimum": 0.008,
+                "used_current_observation": True,
+                "fsm_state": "READY_GROUNDED",
+                "features": [0.55, 0.56, 0.25, 0.78],
+            }
+            return BoxDecision(
+                True,
+                reason,
+                capture_ns=s,
+                valid_until_ns=None,
+                ready=True,
+                mode="floor",
+                phase=obs_ph,
+                frequency_hz=freq_val,
+                observation_quality="visible",
+            )
+        return _fake
+
+    def seed_kt(t_end: int, kt_ms: float, freq_val: float):
+        pol.kalman.reset()
+        ph_t = (ev_flr - (kt_ms / 1000.0) * freq_val) % 1.0
+        for k in range(8):
+            dt_s = k - 7
+            pol.kalman.step(
+                t_end + dt_s * 17_000_000,
+                "floor",
+                (ph_t + dt_s * freq_val * 0.017) % 1.0,
+                freq_val,
+                True,
+                family="floor",
+                event_phase=ev_flr,
+            )
+
+    # Branch 3a: HALF_B f=0.71, blue_wind=True, ec=275, kt~195 (ec - kt = 80 >= 40) -> hold 100ms
+    t1 = 1_000_000_000
+    seed_kt(t1, 217.0, 0.71)
+    pol.set_turner_vfx(TurnerVfxState(red_fire=False, blue_wind=True, red_score=0.0, blue_score=0.45, side="right"))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(275.0, 0.71, 0.55, "v01_floor_half_b_lead"))
+    d_3a = pol.observe(obs, t1 + 17_000_000, (540, 960), now_ns=t1 + 22_000_000)
+    assert d_3a.jump is True
+    assert d_3a.hold_ms == 100.0
+    assert pol.last_diagnostic["v041_floor_brake_high_jump"] is True
+
+    # Branch 3a negative: ec=275, kt~278 (ec - kt < 40) -> standard 25ms
+    t1b = 2_000_000_000
+    seed_kt(t1b, 300.0, 0.71)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(275.0, 0.71, 0.55, "v01_floor_half_b_lead"))
+    d_3a_neg = pol.observe(obs, t1b + 17_000_000, (540, 960), now_ns=t1b + 22_000_000)
+    assert d_3a_neg.hold_ms == 25.0
+
+    # Branch 3b: HALF_A f=0.86, phase=0.005, red_fire=True, ec=267, kt~290.5 (kt - ec = 23.5 >= 20, rs=0) -> hold 100ms
+    t2 = 3_000_000_000
+    seed_kt(t2, 335.0, 0.80)
+    pol.set_turner_vfx(TurnerVfxState(red_fire=True, blue_wind=False, red_score=0.30, blue_score=0.0, side="right"))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(267.0, 0.86, 0.005, "repair_window_supported"))
+    d_3b = pol.observe(obs, t2 + 17_000_000, (540, 960), now_ns=t2 + 22_000_000)
+    assert d_3b.hold_ms == 100.0
+    assert pol.last_diagnostic["v041_floor_brake_high_jump"] is True
+
+    # Branch 3b negative: kt~260 (kt - ec < 20) -> standard short hold
+    t2b = 4_000_000_000
+    seed_kt(t2b, 282.0, 0.86)
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(267.0, 0.86, 0.01, "repair_window_supported"))
+    d_3b_neg = pol.observe(obs, t2b + 17_000_000, (540, 960), now_ns=t2b + 22_000_000)
+    assert d_3b_neg.hold_ms < 30.0
+
+    # Branch 3c: HALF_B v01_floor_half_b_lead f=0.52, ec=425, kt~445 (kt - ec = 20 >= 10), red_score=0.34 -> hold 100ms
+    t3 = 5_000_000_000
+    seed_kt(t3, 467.0, 0.52)
+    pol.set_turner_vfx(TurnerVfxState(red_fire=True, blue_wind=False, red_score=0.34, blue_score=0.0, side="right"))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(425.0, 0.52, 0.52, "v01_floor_half_b_lead"))
+    d_3c = pol.observe(obs, t3 + 17_000_000, (540, 960), now_ns=t3 + 22_000_000)
+    assert d_3c.hold_ms == 100.0
+    assert pol.last_diagnostic["v041_floor_brake_high_jump"] is True
+
+    # Branch 3c negative: red_score=0.10 (< 0.22) -> standard 25ms
+    t3b = 6_000_000_000
+    seed_kt(t3b, 467.0, 0.52)
+    pol.set_turner_vfx(TurnerVfxState(red_fire=True, blue_wind=False, red_score=0.10, blue_score=0.0, side="right"))
+    monkeypatch.setattr(OptimizedJumpPolicy, "observe", make_fake(425.0, 0.52, 0.52, "v01_floor_half_b_lead"))
+    d_3c_neg = pol.observe(obs, t3b + 17_000_000, (540, 960), now_ns=t3b + 22_000_000)
+    assert d_3c_neg.hold_ms == 25.0
