@@ -48,7 +48,7 @@
 2. **フォルダ全体**を解凍してください（`Holodori-Auto-Jumper.exe` 単体で移動せず、同じフォルダの `_internal/` を残してください）。
 3. `Holodori-Auto-Jumper.exe` を起動します：
    - **DirectML** を内蔵しており、NVIDIA / AMD / Intel GPU なら Python 導入不要ですぐに動作します。
-   - **（任意・NVIDIA GPU で最高速を出したい場合）**：オリジナル版配布の `accelerators/tensorrt/` フォルダを `Holodori-Auto-Jumper.exe` と同じ場所に配置すると TensorRT FP16 + CUDA Graph が有効になります。初回のみ GPU 用エンジンの構築に **4～8 分**かかります（2 回目以降は即起動）。
+   - **（任意・NVIDIA GPU で最高速を出したい場合）**：同じ [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) ページから `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` をダウンロードし、`Holodori-Auto-Jumper.exe` と同じフォルダへ展開（`accelerators/tensorrt/` が `.exe` の隣にある状態）すると TensorRT FP16 + CUDA Graph が有効になります。初回のみ GPU 用エンジンの構築に **4～8 分**かかります（2 回目以降は即起動）。
 4. UI 右下の **「環境チェック」** で正常を確認し、*hololive Dreams* のなわとび画面に入って **「開始」**（または `F8`）を押してください。
 
 > **キャラクター選びのヒント：** 頭上の黄色の三角マーカーを隠す**高い帽子や大きな頭飾りのないキャラ**をおすすめします（**音乃瀬奏**、**ロボ子さん** で `999` 達成を確認済み）。Windows HDR・夜間モード・GPU カラーフィルターはオフにしてください。

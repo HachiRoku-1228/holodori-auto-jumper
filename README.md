@@ -48,7 +48,7 @@ For the full version-by-version engineering journey (from `v1.3.3` baseline thro
 2. Extract the **entire folder** (keep `Holodori-Auto-Jumper.exe` and `_internal/` together).
 3. Double-click `Holodori-Auto-Jumper.exe`:
    - Works out-of-the-box on **DirectML** (NVIDIA / AMD / Intel GPUs, no Python or CUDA install required).
-   - **(Optional, NVIDIA GPUs for peak performance):** If you want TensorRT FP16 + CUDA Graph acceleration, copy upstream's `accelerators/tensorrt/` folder next to `Holodori-Auto-Jumper.exe` and select `Auto` or `TensorRT (NVIDIA)`. First TensorRT launch takes **4–8 minutes** to compile and cache an engine for your GPU.
+   - **(Optional, NVIDIA GPUs for peak performance):** If you want TensorRT FP16 + CUDA Graph acceleration, download `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` from the same [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) page and extract it into the folder containing `Holodori-Auto-Jumper.exe` (so `accelerators/tensorrt/` sits beside the `.exe`), then select `Auto` or `TensorRT (NVIDIA)`. First TensorRT launch takes **4–8 minutes** to compile and cache an engine for your GPU.
 4. Click **Env Check** in the UI to verify green checks, open the Jump Rope screen in *hololive Dreams*, and press **Start** (`F8`).
 
 > **Character Tip:** Avoid tall headwear that could cover the yellow triangle marker above your character's head (verified well with e.g. Otonose Kanade, Roboco-san). Keep Windows HDR, Night Light, and GPU color filters OFF.

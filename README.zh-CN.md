@@ -48,7 +48,7 @@
 2. 将**整个文件夹完整解压**（请勿只单独移动 `.exe`，需保留同层的 `_internal/` 文件夹）。
 3. 双击运行 `Holodori-Auto-Jumper.exe`：
    - 内置 **DirectML**，NVIDIA / AMD / Intel 显卡均可免装 Python 直接游玩。
-   - **（可选，NVIDIA 显卡追求极致低延迟）**：若想启用 TensorRT FP16 + CUDA Graph 加速，可将上游的 `accelerators/tensorrt/` 文件夹放进 `Holodori-Auto-Jumper.exe` 同级目录并保持后端为“自动”或“TensorRT”。首次启动 TensorRT 需编译当前显卡缓存引擎，约需等待 **4–8 分钟**（完成后以后均秒开）。
+   - **（可选，NVIDIA 显卡追求极致低延迟）**：若想启用 TensorRT FP16 + CUDA Graph 加速，可从同一个 [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) 页面下载 `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`，解压覆盖进 `Holodori-Auto-Jumper.exe` 同级文件夹（确保 `accelerators/tensorrt/` 位于 `.exe` 旁边）并保持后端为“自动”或“TensorRT”。首次启动 TensorRT 需编译当前显卡缓存引擎，约需等待 **4–8 分钟**（完成后以后均秒开）。
 4. 开局前先点击界面的 **“环境体检”** 确认全部绿灯，进入《hololive Dreams》跳绳界面后点击 **“开始”**（或按 `F8`）即可。
 
 > **角色选用建议：** 请选用**头顶没有高帽或垂饰遮挡黄色三角形标记**的角色（实测 **奏 Kanade**、**萝卜子 Roboco-san** 均可突破 999），并建议关闭 Windows HDR、夜间模式和显卡滤镜。

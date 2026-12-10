@@ -48,7 +48,7 @@ Dokumentasi teknis lengkap evolusi algoritma tersedia di:
 2. Ekstrak **seluruh folder** (jaga `Holodori-Auto-Jumper.exe` tetap bersama folder `_internal/`).
 3. Jalankan `Holodori-Auto-Jumper.exe`:
    - Sudah membawa **DirectML** (langsung berjalan di GPU NVIDIA / AMD / Intel tanpa instalasi Python).
-   - **(Opsional NVIDIA)**: Untuk performa puncak TensorRT FP16 + CUDA Graph, salin folder `accelerators/tensorrt/` dari rilis asli ke sebelah `Holodori-Auto-Jumper.exe`. Pembuatan cache pertama kali memakan waktu **4–8 menit**.
+   - **(Opsional NVIDIA)**: Untuk performa puncak TensorRT FP16 + CUDA Graph, unduh `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` dari halaman [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) yang sama dan ekstrak ke folder `Holodori-Auto-Jumper.exe` (pastikan `accelerators/tensorrt/` berada di sebelah `.exe`). Pembuatan cache pertama kali memakan waktu **4–8 menit**.
 4. Klik **Cek Lingkungan** di UI untuk memastikan semua hijau, buka layar lompat tali di *hololive Dreams*, lalu tekan **Mulai** (`F8`).
 
 > **Tips Karakter:** Hindari topi tinggi atau hiasan kepala yang menutupi tanda segitiga kuning di atas kepala karakter (teruji sangat baik pada Kanade dan Roboco). Matikan Windows HDR, Night Light, dan filter warna GPU.

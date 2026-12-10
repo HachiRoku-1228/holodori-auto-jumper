@@ -48,7 +48,7 @@
 2. **전체 폴더의 압축을 해제**하세요 (`Holodori-Auto-Jumper.exe` 와 `_internal/` 폴더가 함께 있어야 합니다).
 3. `Holodori-Auto-Jumper.exe` 를 실행합니다:
    - **DirectML** 이 내장되어 있어 NVIDIA / AMD / Intel GPU 에서 Python 설치 없이 바로 실행됩니다.
-   - **(선택, NVIDIA GPU 최고 성능용)**: TensorRT FP16 + CUDA Graph 를 사용하려면 원본 배포의 `accelerators/tensorrt/` 폴더를 `Holodori-Auto-Jumper.exe` 옆에 배치하세요. 첫 실행 시 현재 GPU용 엔진 컴파일에 **4~8분**이 소요되며 이후 즉시 실행됩니다.
+   - **(선택, NVIDIA GPU 최고 성능용)**: TensorRT FP16 + CUDA Graph 를 사용하려면 같은 [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) 페이지에서 `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` 을 받아 `Holodori-Auto-Jumper.exe` 가 있는 폴더에 압축 해제하세요(`accelerators/tensorrt/` 가 `.exe` 옆에 위치). 첫 실행 시 현재 GPU용 엔진 컴파일에 **4~8분**이 소요되며 이후 즉시 실행됩니다.
 4. UI 의 **「환경 점검」** 으로 정상 상태를 확인한 뒤 게임 줄넘기 화면에서 **「시작」** (또는 `F8`) 을 누르세요.
 
 > **캐릭터 선택 팁:** 머리 위 노란 삼각형 마커를 가리는 **큰 모자나 높은 장식이 없는 캐릭터**를 권장합니다(카나데·로보코 `999` 검증 완료). Windows HDR, 야간 모드, GPU 색상 필터는 꺼 두세요.
