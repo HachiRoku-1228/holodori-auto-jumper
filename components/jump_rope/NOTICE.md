@@ -1,6 +1,7 @@
 # Copyright and licensing
 
 Copyright (c) 2026 harrykuang-dev.
+Modifications and optimizations for v1.0.0 (2026): HachiRoku-1228 (https://github.com/HachiRoku-1228/holodori-auto-jumper), licensed under AGPL-3.0-only.
 
 The current program, controller, training tools and distributed YOLO-derived model weights are licensed under the GNU Affero General Public License, version 3 only ([AGPL-3.0](LICENSE)). Corresponding source is available in this repository, including the model checkpoint, export tools, configuration and build scripts.
 

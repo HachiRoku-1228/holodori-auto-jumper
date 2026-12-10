@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -16,7 +17,7 @@ if str(JUMP_ROPE_DIR) not in sys.path:
 
 from score_limit import HudScoreReader  # noqa: E402
 
-VIDEOS_DIR = Path(r"D:\Holodori_JumpingRope\Holodori-videos")
+VIDEOS_DIR = Path(os.environ.get("HOLODORI_VIDEOS_DIR") or str(ROOT / "videos"))
 OUT_PATH = ROOT / "analysis_out" / "diagnostics_summary.json"
 
 

@@ -19,14 +19,6 @@ def fake_global_listener(monkeypatch):
     )
 
 
-@pytest.fixture(scope='module')
-def tk_runtime():
-    root = tk.Tk()
-    root.withdraw()
-    yield root
-    root.destroy()
-
-
 @pytest.fixture
 def root(tk_runtime):
     return tk.Toplevel(tk_runtime)
@@ -122,6 +114,24 @@ def test_preflight_dialog_displays_report_and_rechecks(root):
             # Re-opening raises existing dialog cleanly
             app.show_preflight()
             assert app.preflight_dialog is dialog
+            dialog.destroy()
+    finally:
+        dispose(root, app)
+
+
+def test_release_version_urls_and_help_dialog_across_languages(root):
+    from app_locale import LANGUAGES
+    assert main_ui.APP_VERSION == '1.0.0'
+    assert main_ui.PROJECT_URL == 'https://github.com/HachiRoku-1228/holodori-auto-jumper'
+    app = main_ui.JumpRopeApp(root)
+    try:
+        for lang in LANGUAGES:
+            app.language.set(lang)
+            app.apply_language()
+            app.show_help()
+            root.update()
+            dialog = app.help_dialog
+            assert dialog.winfo_exists()
             dialog.destroy()
     finally:
         dispose(root, app)

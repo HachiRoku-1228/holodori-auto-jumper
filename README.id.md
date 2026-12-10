@@ -1,83 +1,89 @@
-# Holodori-Auto
+# Holodori Auto Jumper
 
-[English](README.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md)
 
-Holodori-Auto adalah program Windows untuk mengotomatiskan minigame **High & Low**, **Memancing**, **Lompat Tali**, **Memasak**, dan **Catur Rakit** di *hololive Dreams*. Pilih mode di menu navigasi untuk menggunakan kontrol dan melihat statistiknya. Pengaturan bahasa serta pintasan mulai dan berhenti berlaku untuk semua mode.
+**Holodori Auto Jumper (`v1.0.0`)** adalah alat lompat otomatis Windows berpresisi tinggi dan latensi rendah untuk minigame lompat tali (*Hoppin' Rope*) di *hololive Dreams*, di-fork dan dioptimalkan secara mendalam dari proyek open-source asli [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto) (`v1.3.3`).
 
-## Unduh
+Melalui fine-tuning tahan oklusi, inferensi persegi panjang `384×640` tanpa kehilangan detail, eksekusi tunggal CUDA Graph, dan kontroler berbasis fisika, rata-rata skor langsung meningkat dari `~151–278` pada versi asli menjadi **rata-rata `800.50` / median `868.0`**, dengan tingkat pencapaian **batas skor resmi `999` sebesar `50.0%`** (menyisakan 1–2 nyawa).
 
-Unduh `Holodori-Auto-v1.3.1-windows.7z` dari [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest), ekstrak dengan 7-Zip, lalu jalankan `Holodori-Auto.exe`. Simpan seluruh isi folder bersama. Python dan CUDA Toolkit tidak perlu dipasang secara terpisah.
+---
 
-Paket standar menyertakan DirectML untuk Lompat Tali dan Memasak. Lompat Tali memerlukan GPU yang mendukung DirectML atau TensorRT. Memasak dapat beralih ke CPU.
+## Ringkasan Benchmark Langsung
 
-Untuk memakai TensorRT pada GPU NVIDIA yang kompatibel, unduh `Holodori-Auto-v1.3.1-tensorrt.7z` dari [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest). Tutup program, lalu ekstrak arsip ke folder tempat `Holodori-Auto.exe` berada. Pastikan `accelerators/tensorrt/` berada di samping berkas program, lalu jalankan ulang. TensorRT membuat engine khusus GPU saat pertama digunakan dan menyimpannya untuk penggunaan berikutnya.
+Diuji pada RTX 4050 Laptop (jendela game 1080p, `Timing = 0` bawaan):
 
-## Penggunaan
+| Versi | Rata-rata / Maks Kanade | Rata-rata / Maks Roboco | Rata-rata / Median Gabungan | Tingkat `999` | Poin Penting |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Basis Asli (`v1.3.3`) | `278.5` / `288` | `151.0` / `201` | `~215` / — | `0%` | Sering lompat ganda & mendarat terlalu awal |
+| **V1.0.0 (inti `V0.5.1` + UI `V0.6`)** | **`787.00`** / **`999`** | **`820.75`** / **`999`** | **`800.50` / `868.0`** | **`50.0% (5/10)`** | **`90%` ronde `>= 621`**, **`55.2–55.6 FPS`**, **`0`** gagal karena macet GPU |
 
-1. Buka game dan masuk ke minigame yang ingin digunakan.
-2. Jalankan Holodori-Auto dan pilih fitur yang sesuai melalui navigasi.
-3. Atur bahasa serta pintasan mulai dan berhenti bersama, lalu gunakan kontrol fitur yang dipilih. Pada Memasak, **Mulai** otomatis memuat dan melakukan pemanasan model yang dipilih sebelum mulai; **Berhenti** membatalkan pemuatan.
-4. Hentikan proses sebelum berpindah fitur. Program menunggu fitur saat ini selesai ditutup, lalu membuka fitur pilihan dalam jendela yang sama.
+Dokumentasi teknis lengkap evolusi algoritma tersedia di:
+- [Ringkasan Evolusi dari Versi Hulu (Mandarin Tradisional)](docs/IMPROVEMENTS_FROM_UPSTREAM.md)
+- [Catatan Benchmark Lengkap](docs/BENCHMARK.md)
+- [Log Eksperimen](docs/EXPERIMENTS.md)
+- [Analisis Kegagalan Frame](docs/FAILURE_ANALYSIS.md)
+- [Catatan Perubahan (CHANGELOG)](CHANGELOG.md)
 
-Hanya fitur yang dipilih yang berjalan. Pilihan bahasa dan pintasan bersama berlaku untuk fitur aktif dan tetap digunakan saat berpindah fitur. Baris pengaturan yang berulang pada setiap halaman disembunyikan. Saat memasukkan pintasan baru, pemantauan pintasan fitur aktif dijeda hingga pengisian selesai.
+---
 
-Preferensi bersama disimpan di `%LOCALAPPDATA%\HolodoriAuto\settings.json`. Saat pertama kali dijalankan, program mengutamakan pengaturan bahasa dan pintasan High & Low yang sudah ada. Jika belum ada pengaturan, nilai bawaannya adalah bahasa Tionghoa Tradisional, **F8** untuk mulai, dan **INSERT** untuk berhenti. Statistik, catatan permainan, dan opsi khusus setiap fitur tetap menggunakan lokasi data program asal.
+## Peningkatan Utama Dibandingkan Versi Asli
 
-Memerlukan Windows 10/11 x64 dan klien game versi Windows. Pastikan layar game tetap terlihat selama program berjalan, lalu ikuti persyaratan resolusi, penangkapan layar, dan jendela aktif untuk mode yang dipilih.
+1. **Model Visi `384×640` Lossless & Tahan Oklusi (`-39.6%` komputasi)**
+   - Fine-tuning YOLO26n terhadap gangguan mangkuk raksasa dan asap panggung (`miss_or_shrunk -66.7%`, kegagalan deteksi Roboco turun dari 32 menjadi **1 [`-96.9%`]**).
+   - Menghapus padding abu-abu `43.75%` pada input persegi `640×640` menjadi **`384×640`**, mempercepat inferensi DirectML sebesar **`37.7%` (`12.07 -> 7.52 ms`)** tanpa menurunkan resolusi piksel tali/penanda.
+2. **Pipeline Eksekusi Tunggal CUDA Graph (TensorRT)**
+   - Menangkap `HtoD -> normalisasi -> execute_async_v3 -> DtoH` ke dalam satu CUDA Graph via `ctypes` (tanpa `torch`), menekan jeda antarmuka WDDM (`6.4 -> 4.3 ms` langsung; frame lambat `>33 ms` turun **`-88.9%`**; kegagalan macet GPU **`0 / 22`**).
+3. **Lompatan Tinggi Fisika Key-Up & Penahan Rem Mendadak (`v05_arc_bw_brake_hold`)**
+   - Membuktikan game melompat saat tombol dilepas; tahan tombol `100–115 ms` menembus perlambatan efek api merah, disertai kompensasi `1/f` `HALF_B`, kontinuitas Kalman `arc`, dan pelindung rem puncak akhir angin biru (`81 / 81` selamat **100%**).
+4. **Generalisasi Lintas Perangkat Keras & UI Baru**
+   - **Kompensasi Latensi Otomatis (`AutoLatencyCompensator`)** menyesuaikan timing berdasarkan latensi kontrol & mode tangkapan (`DXGI` / `MSS`).
+   - **Cek Lingkungan (`Env Check`)** memeriksa backend GPU, jendela game 16:9, layar utama, kecocokan hak Admin (anti blokir UIPI), dan peringatan HDR.
+   - Mendukung pemilih backend (`Auto` / `TensorRT` / `DirectML`), telemetri FPS/latensi langsung, dan 6 bahasa.
 
-Saat dibuka, ukuran awal jendela mengikuti ukuran bawaan mode yang dipilih dan disesuaikan dengan DPI layar. Setelah jendela diubah ukurannya atau dimaksimalkan, perpindahan mode mempertahankan keadaan jendela saat ini. Klik nomor versi di sudut kiri bawah untuk membuka repositori Holodori-Auto.
+---
 
-### Catur Rakit
+## Mulai Cepat (Versi Portabel `.exe` — Disarankan)
 
-Buka layar solo Puka Puka Fight di game, lalu pilih **Catur Rakit** di Holodori-Auto. Batas pertandingan adalah 1–9999 dan menghitung kemenangan yang sudah menyelesaikan layar hasil. Program melanjutkan level Normal dan masuk ke Challenge setelah game membukanya seusai Normal 30.
+1. Unduh `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip` dari **[Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest)**.
+2. Ekstrak **seluruh folder** (jaga `Holodori-Auto-Jumper.exe` tetap bersama folder `_internal/`).
+3. Jalankan `Holodori-Auto-Jumper.exe`:
+   - Sudah membawa **DirectML** (langsung berjalan di GPU NVIDIA / AMD / Intel tanpa instalasi Python).
+   - **(Opsional NVIDIA)**: Untuk performa puncak TensorRT FP16 + CUDA Graph, salin folder `accelerators/tensorrt/` dari rilis asli ke sebelah `Holodori-Auto-Jumper.exe`. Pembuatan cache pertama kali memakan waktu **4–8 menit**.
+4. Klik **Cek Lingkungan** di UI untuk memastikan semua hijau, buka layar lompat tali di *hololive Dreams*, lalu tekan **Mulai** (`F8`).
 
-**Isi ulang energi otomatis** nonaktif secara bawaan. Saat aktif, program dapat mengonfirmasi satu item pemulihan dan melanjutkan. Program memeriksa jendela game 16:9 di latar depan dan sorotan sasaran sah sebelum mengeklik. Posisi standar delapan bidak dapat dikirim sebagai data papan, cadangan, dan giliran ke [basis data Animal Shogi](https://dobutsu.brianhliou.com/).
+> **Tips Karakter:** Hindari topi tinggi atau hiasan kepala yang menutupi tanda segitiga kuning di atas kepala karakter (teruji sangat baik pada Kanade dan Roboco). Matikan Windows HDR, Night Light, dan filter warna GPU.
 
-## Menjalankan dari kode sumber
+---
 
-Gunakan Windows x64 dan Python 3.13. Klon repositori seperti biasa untuk mendapatkan kode sumber kelima fitur.
+## Jalankan dari Kode Sumber (`.py`) & Build
+
+Membutuhkan **Windows 10/11 x64** dan **Python 3.13**:
 
 ```powershell
-git clone https://github.com/harrykuang-dev/Holodori-Auto.git
-cd Holodori-Auto
+git clone https://github.com/HachiRoku-1228/holodori-auto-jumper.git
+cd holodori-auto-jumper
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt -r requirements-build.txt
 python -m pip install --force-reinstall --no-deps onnxruntime-directml==1.24.4
-python tools/fetch_models.py
-python main.py
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/main_ui.py
 ```
 
-Langkah berikut menggunakan DirectML. Lihat [dokumentasi arsitektur dan build](document/ARCHITECTURE.md) untuk komponen TensorRT opsional.
-
-Perintah pemasangan model mengunduh `models.zip` dari rilis Memasak yang sesuai, memeriksa ukuran berkas dan SHA-256 yang telah ditetapkan, lalu memverifikasi setiap model sebelum pemasangan. Hanya model yang belum ada yang dipasang; berkas yang sudah ada dipertahankan. Jika isi model yang sudah ada berbeda, pindahkan berkas tersebut ke lokasi cadangan sebelum mencoba lagi. Memasak otomatis memuat model yang dipilih saat Mulai ditekan.
-
-Untuk memakai arsip yang sudah diunduh dari rilis Memasak, jalankan `python tools/fetch_models.py --archive C:\path\models.zip`. Untuk memverifikasi model yang terpasang tanpa koneksi jaringan, jalankan `python tools/fetch_models.py --check`.
-
-## Membangun program
-
-Setelah dependensi dan model Memasak terpasang, jalankan:
-
+### Build `.exe` Mandiri
 ```powershell
-python tools/build_release.py --output dist/Holodori-Auto
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/tools/build_release.py --distpath dist --name Holodori-Auto-Jumper
+python components/jump_rope/tools/package_release.py --core dist/Holodori-Auto-Jumper --output release_assets
 ```
 
-Build standar Windows menyertakan sumber daya tiap fitur serta model Memasak. Simpan seluruh folder portabel hasil build saat menjalankan atau mendistribusikannya.
+---
 
-## Pengembangan dan pemeliharaan
+## Ucapan Terima Kasih & Lisensi
 
-Holodori-Auto dijalankan melalui `main.py`. Kode kelima fitur berada di `components/` dan menggunakan navigasi, bahasa, pintasan, serta build Windows yang sama. Program menjalankan satu fitur pada satu waktu dalam proses terpisah.
+Terima kasih sebesar-besarnya kepada **harrykuang-dev** yang telah membuat dan membuka kode sumber proyek otomatisasi lompat tali asli:
+- **Proyek Asli:** [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto)
+- **Arsitektur Deteksi Dasar:** [Ultralytics YOLO26](https://github.com/ultralytics/ultralytics) (AGPL-3.0)
+- **Hak Game:** *hololive Dreams* © COVER / © QualiArts, Inc. (tidak dilisensikan ulang oleh repositori ini).
 
-| Fitur | Referensi teknis |
-| --- | --- |
-| High & Low | [OCR](document/high-low/OCR.md) · [Strategi](document/high-low/STRATEGY.md) |
-| Memancing | [Pengenalan dan diagnostik](document/fishing/DEVELOPMENT.md) |
-| Lompat Tali | [Perekaman layar, pengaturan waktu, dan model](document/jump-rope/DEVELOPMENT.md) |
-| Memasak | [Pengembangan dan diagnostik](document/cooking/DEVELOPMENT.md) · [Inferensi](document/cooking/INFERENCE.md) |
-| Catur Rakit | [Pengenalan papan dan pelacakan langkah](document/raft-chess.md) |
-
-[Indeks dokumentasi teknis](document/README.md) memuat [arsitektur dan prosedur validasi](document/ARCHITECTURE.md) serta [alur pengembangan dan pemeliharaan](document/UPDATING.md). GitHub Actions menguji kode sumber dan memverifikasi build portabel.
-
-## Hak dan lisensi
-
-Lompat Tali 1.3.3 dan bobot turunan YOLO memakai **AGPL-3.0-only**; Memancing memakai **MIT**. Pemberitahuan MIT yang ada untuk komponen yang dirujuk High & Low dan Memasak tetap disertakan. Runtime NVIDIA, dependensi lain, dan gambar game mempertahankan ketentuannya masing-masing. Lihat [lisensi dan kode sumber terkait](LICENSES.md). [Arsip kode sumber v1.3.1](https://github.com/harrykuang-dev/Holodori-Auto/archive/refs/tags/v1.3.1.zip) memuat kode kelima fitur. [Catatan asal kode](document/SOURCE-ORIGINS.json) mencantumkan repositori dan commit asal.
+Program lompat tali, kontroler, alat pelatihan/ekspor, serta bobot turunan YOLO dalam repositori ini dilisensikan di bawah **AGPL-3.0-only**. Lihat [`LICENSES.md`](LICENSES.md), [`components/jump_rope/LICENSE`](components/jump_rope/LICENSE), dan [`components/jump_rope/NOTICE.md`](components/jump_rope/NOTICE.md).

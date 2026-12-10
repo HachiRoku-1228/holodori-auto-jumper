@@ -1,83 +1,107 @@
-# Holodori-Auto
+# Holodori Auto Jumper
 
-[English](README.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md)
 
-Holodori-Auto is a Windows program that automates **High & Low**, **Fishing**, **Jump Rope**, **Cooking**, and **Raft Chess** in *hololive Dreams*. Select a mode in the navigation to use its controls and statistics. All modes share the same language setting and Start/Stop shortcuts.
+**Holodori Auto Jumper (`v1.0.0`)** is a high-precision, low-latency Windows auto-jumper for the *hololive Dreams* Jump Rope minigame (**Hoppin' Rope**), forked and deeply optimized from [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto) (`v1.3.3`).
 
-## Download
+Across perception, GPU inference, physics modeling, and control strategy, this release raises average live scores from upstream `~151–278` to **`800.50` mean / `868.0` median**, with a **`50%` hit rate on the official `999` score cap** (retaining 1–2 hearts).
 
-Download `Holodori-Auto-v1.3.1-windows.7z` from [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest), extract it with 7-Zip and run `Holodori-Auto.exe`. Keep the complete folder together. Python and CUDA Toolkit do not need to be installed separately.
+---
 
-The standard package includes DirectML for Jump Rope and Cooking. Jump Rope requires a GPU supported by DirectML or TensorRT. Cooking can fall back to CPU.
+## Live Benchmark Summary
 
-For TensorRT on a compatible NVIDIA GPU, download `Holodori-Auto-v1.3.1-tensorrt.7z` from [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest). Close the program and extract the archive into the folder containing `Holodori-Auto.exe` so that `accelerators/tensorrt/` is beside the executable. Restart the program. The first TensorRT run builds an engine for your GPU and caches it for later runs.
+Measured live on RTX 4050 Laptop (1080p windowed game, default `Timing = 0`):
 
-## Usage
+| Version | Kanade Mean / Max | Roboco Mean / Max | Combined Mean / Median | `999` Cap Rate | Key Highlights |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Upstream Baseline (`v1.3.3`) | `278.5` / `288` | `151.0` / `201` | `~215` / — | `0%` | Frequent double-taps & deceleration drops |
+| **V1.0.0 (`V0.5.1` core + `V0.6` UI)** | **`787.00`** / **`999`** | **`820.75`** / **`999`** | **`800.50` / `868.0`** | **`50.0% (5/10)`** | **`90%` rounds >= `621`**, **`55.2–55.6 FPS`**, **`0`** GPU-stall drops |
 
-1. Open the game and enter the desired minigame.
-2. Run Holodori-Auto and select the matching mode from the navigation.
-3. Set the shared language and Start/Stop shortcuts, then use the selected mode's controls. In Cooking, **Start** automatically loads and warms up the selected model before starting; **Stop** cancels loading.
-4. Stop before switching modes. Switching waits for the current mode to finish closing, then opens the selected mode in the same window.
+For the full version-by-version engineering journey (from `v1.3.3` baseline through `V0.1`–`V0.6`), see:
+- [Improvements from Upstream](docs/IMPROVEMENTS_FROM_UPSTREAM.md)
+- [Benchmark Ledger](docs/BENCHMARK.md)
+- [Experiments Log](docs/EXPERIMENTS.md)
+- [Failure Forensics](docs/FAILURE_ANALYSIS.md)
+- [Changelog](CHANGELOG.md)
 
-Only the selected mode runs. The common language selector and shortcut fields apply to the current mode and carry over when switching modes; duplicate settings rows are hidden inside each page. While capturing a shortcut, the active mode's listeners pause until capture finishes.
+---
 
-Shared preferences are saved in `%LOCALAPPDATA%\HolodoriAuto\settings.json`. The first run uses existing High & Low language and shortcut preferences when available; otherwise the defaults are Traditional Chinese, **F8** to start, and **INSERT** to stop. Original statistics, gameplay records, and mode-specific options keep their original data locations.
+## Key Enhancements Over Upstream
 
-Windows 10/11 x64 and the Windows game client are required. Keep the game visible and follow the selected mode’s requirements for resolution, capture, and foreground operation.
+1. **Anti-Occlusion & Lossless `384×640` Vision Model**
+   - Fine-tuned YOLO26n against giant-bowl & dense stage-smoke occlusions (`miss_or_shrunk -66.7%`, Roboco failure-window misses **`-96.9%`**).
+   - Replaced `640×640` square letterbox (43.75% wasted gray bars) with a lossless **`384×640` rectangular model** (`5.3 -> 3.2 GFLOPs`, DirectML inference **`-37.7%`** faster).
+2. **CUDA Graph Single-Submission Runtime**
+   - Captures `HtoD -> normalize -> TensorRT execute_async_v3 -> DtoH` into a single CUDA Graph (`cuGraphLaunch`) via `ctypes` with automatic eager fallback, reducing Windows WDDM context-switch stalls (`inf P50 3.51 -> 1.38 ms` standalone; `6.4 -> 4.3 ms` live; `>33 ms` frame drops **`-88.9%`**).
+3. **Physics-Driven Controller & VFX Awareness**
+   - Verified **Key-Up jump physics** (`100–115 ms` high-jump holds clear red-fire deceleration traps), asymmetric `1/f` slow `HALF_B` compensation, Kalman `arc`/`arc_alternate` continuity + overhead mirror-glitch rejection, and `v05_arc_bw_brake_hold` (`81/81` live survival on blue-wind-ending top brakes).
+4. **Cross-Hardware Generalization & UI**
+   - **Auto Latency Compensation** (`AutoLatencyCompensator`) adapts jump leads to each PC's runtime latency and capture backend (`DXGI` vs `MSS`).
+   - **Env Check (`環境健檢`)** verifies GPU backend, 16:9 game window / primary display, Admin/UIPI privilege match, and HDR/color-filter warnings.
+   - Selectable GPU Backend (`Auto` / `TensorRT (NVIDIA)` / `DirectML`) and live 1-line FPS/Model/E2E/Offset telemetry across 6 UI languages.
 
-The window opens at the selected mode’s default size, scaled for your display. Switching modes preserves any resizing or maximized state. Click the version in the lower-left corner to open the Holodori-Auto repository.
+---
 
-### Raft Chess
+## Quick Start (Portable `.exe` — Recommended for Players)
 
-Enter the solo screen of Puka Puka Fight, then choose **Raft Chess** in Holodori-Auto. Set **Match limit** to 1–9999 and click **Start** or use the shared Start shortcut while the game is in the foreground. The limit counts completed wins. The program advances through available Normal stages and continues in Challenge once the game unlocks it after Normal 30.
+1. Download `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip` from [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest).
+2. Extract the **entire folder** (keep `Holodori-Auto-Jumper.exe` and `_internal/` together).
+3. Double-click `Holodori-Auto-Jumper.exe`:
+   - Works out-of-the-box on **DirectML** (NVIDIA / AMD / Intel GPUs, no Python or CUDA install required).
+   - **(Optional, NVIDIA GPUs for peak performance):** If you want TensorRT FP16 + CUDA Graph acceleration, copy upstream's `accelerators/tensorrt/` folder next to `Holodori-Auto-Jumper.exe` and select `Auto` or `TensorRT (NVIDIA)`. First TensorRT launch takes **4–8 minutes** to compile and cache an engine for your GPU.
+4. Click **Env Check** in the UI to verify green checks, open the Jump Rope screen in *hololive Dreams*, and press **Start** (`F8`).
 
-**Automatically refill energy** is off by default. When enabled, the program can confirm the game's one-item refill and continue. Raft Chess detects boards with four columns and three or four rows, then confirms legal destination highlights before clicking. Eligible eight-piece positions on a three-row board can use the public [Animal Shogi tablebase](https://dobutsu.brianhliou.com/) with the abstract board, reserves and side to move. Four-row positions use local search.
+> **Character Tip:** Avoid tall headwear that could cover the yellow triangle marker above your character's head (verified well with e.g. Otonose Kanade, Roboco-san). Keep Windows HDR, Night Light, and GPU color filters OFF.
 
-## Run from source
+---
 
-Use Windows x64 and Python 3.13. A regular clone contains the source for all five features.
+## Run from Source (`.py`) & Build
+
+Requires **Windows 10/11 x64** and **Python 3.13**:
 
 ```powershell
-git clone https://github.com/harrykuang-dev/Holodori-Auto.git
-cd Holodori-Auto
+git clone https://github.com/HachiRoku-1228/holodori-auto-jumper.git
+cd holodori-auto-jumper
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt -r requirements-build.txt
 python -m pip install --force-reinstall --no-deps onnxruntime-directml==1.24.4
-python tools/fetch_models.py
-python main.py
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/main_ui.py
 ```
 
-This setup uses DirectML. See the [build and runtime documentation](document/ARCHITECTURE.md) for the optional TensorRT component.
+*(Note: Because `ddddocr` pulls CPU `onnxruntime`, always run the `--force-reinstall --no-deps onnxruntime-directml==1.24.4` line afterwards.)*
 
-The model command downloads the cooking release's `models.zip` and verifies its pinned size and SHA-256, then verifies every checkpoint before installation. It installs missing models and preserves existing files. If an existing model differs, move it to a backup location before retrying. Cooking automatically loads the selected model when Start is pressed.
-
-To install an archive already downloaded from the cooking release, use `python tools/fetch_models.py --archive C:\path\models.zip`. To verify installed models without network access, use `python tools/fetch_models.py --check`.
-
-## Build
-
-With dependencies and cooking models installed:
-
+### Build Standalone `.exe`
 ```powershell
-python tools/build_release.py --output dist/Holodori-Auto
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/tools/build_release.py --distpath dist --name Holodori-Auto-Jumper
+python components/jump_rope/tools/package_release.py --core dist/Holodori-Auto-Jumper --output release_assets
 ```
 
-The standard Windows build includes the feature resources and cooking models. Keep the generated portable folder together when running or distributing the program.
+### Run Tests
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+Set-Location components/jump_rope
+python -m pytest -q -m "not gui"
+python -m pytest -q -m gui
+```
 
-## Development and maintenance
+---
 
-Holodori-Auto starts at `main.py`. The five features live in `components/` and share navigation, language, shortcuts and the Windows build. The program runs one feature at a time in an isolated process.
+## UI Controls Guide
 
-| Feature | Technical reference |
-| --- | --- |
-| High & Low | [OCR](document/high-low/OCR.md) · [Strategy](document/high-low/STRATEGY.md) |
-| Fishing | [Recognition and diagnostics](document/fishing/DEVELOPMENT.md) |
-| Jump Rope | [Capture, timing and model runtime](document/jump-rope/DEVELOPMENT.md) |
-| Cooking | [Development and diagnostics](document/cooking/DEVELOPMENT.md) · [Inference](document/cooking/INFERENCE.md) |
-| Raft Chess | [Board recognition and move tracking](document/raft-chess.md) |
+- **Env Check (`環境健檢`)**: Verifies GPU backend / TensorRT cache, 16:9 game window & primary display, UAC/UIPI elevation match, and HDR/color settings before playing.
+- **Auto Latency (`自動延遲補償`)**: Keep **ON** by default. Automatically measures per-PC runtime delay and capture mode (`DXGI` / `MSS`) so the timing slider works cleanly at `Default (0)` across different GPUs. Turn OFF only if you want strictly fixed manual timing.
+- **Developer Mode (`開發者模式`)**: Keep **OFF** during normal play (adds CPU & disk overhead). Enable only when troubleshooting misses or filing an Issue; writes `diagnostics.json`, screenshots, and `diagnostics.zip` strictly to `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` (never uploaded automatically).
 
-The [technical documentation](document/README.md) includes the [architecture and validation commands](document/ARCHITECTURE.md) and [maintenance workflow](document/UPDATING.md). GitHub Actions tests the source and verifies the portable build.
+---
 
-## Notices
+## Acknowledgements & License
 
-Jump Rope 1.3.3 and its YOLO-derived weights use **AGPL-3.0-only**; Fishing uses **MIT**. Existing MIT notices for components referenced by High & Low and Cooking remain included. NVIDIA libraries, other dependencies and game artwork retain their own terms. See [licensing and corresponding source](LICENSES.md). The [v1.3.1 source archive](https://github.com/harrykuang-dev/Holodori-Auto/archive/refs/tags/v1.3.1.zip) contains all five feature implementations. The [source origins](document/SOURCE-ORIGINS.json) record the original repositories and commits.
+Special thanks to **harrykuang-dev** for creating and open-sourcing the original Jump Rope automation project:
+- **Original Project:** [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto)
+- **Base Detection Architecture:** [Ultralytics YOLO26](https://github.com/ultralytics/ultralytics) (AGPL-3.0)
+- **Game Assets / Rights:** *hololive Dreams* © COVER / © QualiArts, Inc. (not relicensed by this repository).
+
+The Jump Rope program, controller, training/export tools, and distributed YOLO-derived weights in this repository are licensed under **AGPL-3.0-only**. See [`LICENSES.md`](LICENSES.md), [`components/jump_rope/LICENSE`](components/jump_rope/LICENSE), and [`components/jump_rope/NOTICE.md`](components/jump_rope/NOTICE.md).

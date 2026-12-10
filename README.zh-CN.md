@@ -1,83 +1,107 @@
-# Holodori-Auto
+# Holodori Auto Jumper（蹦蹦大跳绳优化版）
 
-[English](README.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md)
 
-Holodori-Auto 是一款 Windows 自动化程序，支持 *hololive Dreams* 的**猜高低（High & Low）**、**钓鱼**、**跳绳**、**料理**和**浮排棋**。在导航栏选择模式，即可使用该模式的操作与统计功能。各模式共用语言设置及开始／停止快捷键。
+**Holodori Auto Jumper（`v1.0.0`）** 是专为《hololive Dreams》小游戏“蹦蹦大跳绳（Hoppin' Rope）”打造的高精度、低延迟 Windows 自动跳绳工具。本项目分叉并深度优化自原作者开源的 [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto)（`v1.3.3`）。
 
-## 下载
+通过模型抗遮挡微调、无损 `384×640` 矩形推理、CUDA Graph 单次提交与物理状态机升级，实机平均分数从上游的 `~151–278` 分大幅提升至 **总平均 `800.50` 分 / 中位数 `868.0` 分**，并达成 **官方 `999` 分封顶达成率 `50.0%`（保留 1–2 颗爱心）**。
 
-从 [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest) 下载 `Holodori-Auto-v1.3.1-windows.7z`，使用 7-Zip 解压后运行 `Holodori-Auto.exe`。请保留完整文件夹，无需另外安装 Python 或 CUDA Toolkit。
+---
 
-标准版内置 DirectML，供跳绳和料理使用。跳绳需要支持 DirectML 或 TensorRT 的 GPU。料理也可回退到 CPU。
+## 实机成绩对比
 
-兼容的 NVIDIA GPU 可使用可选的 TensorRT 组件。在 [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest) 下载 `Holodori-Auto-v1.3.1-tensorrt.7z`。关闭程序，将压缩包解压到 `Holodori-Auto.exe` 所在的文件夹。确认 `accelerators/tensorrt/` 位于可执行文件旁，再重新启动程序。首次使用 TensorRT 会为本机 GPU 创建引擎并保留缓存。
+测试环境：RTX 4050 Laptop、1080p 窗口化游戏、默认 `Timing = 0`（开启开发者模式录制）：
 
-## 使用方式
+| 版本阶段 | Kanade（小鸡）均分 / 最高 | Roboco 均分 / 最高 | 10 局总平均 / 中位数 | `999` 满分率 | 关键实机表现 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| 上游基准 (`v1.3.3`) | `278.5` / `288` | `151.0` / `201` | `~215` / — | `0%` | 易双连跳与减速早落 |
+| **V1.0.0 (`V0.5.1` 核心 + `V0.6` 界面)** | **`787.00`** / **`999`** | **`820.75`** / **`999`** | **`800.50` / `868.0`** | **`50.0% (5/10)`** | **`90%` 场次 `>= 621`**、**`55.2–55.6 FPS`**、**`0` 次卡顿死** |
 
-1. 打开游戏并进入要使用的小游戏。
-2. 启动 Holodori-Auto，在导航栏选择对应功能。
-3. 设置共用语言与开始／停止快捷键，再操作所选功能。料理点击**开始**后会自动加载所选模型并预热，完成后开始；加载期间可点击**停止**取消。
-4. 切换功能前先停止运行。切换时会等待当前功能完成关闭，再在同一个窗口打开所选功能。
+完整从 `v1.3.3` 一路演进至 `v1.0.0` 的实验数据、失败帧解剖与算法原理均已整理公开，欢迎参考：
+- [从上游到目前的核心演进总览（繁中）](docs/IMPROVEMENTS_FROM_UPSTREAM.md)
+- [完整实机基准测试记录（Benchmark）](docs/BENCHMARK.md)
+- [算法实验与对照日志（Experiments）](docs/EXPERIMENTS.md)
+- [实机失败帧解剖报告（Failure Analysis）](docs/FAILURE_ANALYSIS.md)
+- [版本变更日志（CHANGELOG）](CHANGELOG.md)
 
-同一时间只运行所选功能。共用语言选择框及快捷键设置会应用到当前功能，切换功能后也会沿用；各页面中重复的设置行会隐藏。录入新快捷键期间，当前功能的快捷键监听会暂停，完成后恢复。
+---
 
-共用偏好设置保存在 `%LOCALAPPDATA%\HolodoriAuto\settings.json`。首次启动时，优先沿用已有 High & Low 的语言及快捷键；若没有已有设置，默认使用繁体中文、**F8** 开始、**INSERT** 停止。原有统计、游戏记录及各功能专属选项继续使用原程序的数据位置。
+## 相较上游的五大核心改进
 
-需要 Windows 10/11 x64 和 Windows 版游戏。运行期间保持游戏画面可见，并遵循所选模式对分辨率、画面捕获和前台操作的要求。
+1. **抗巨碗／浓烟微调 + 无损 `384×640` 矩形模型（`-39.6%` 计算量）**
+   - 针对转绳角色施放“巨型碗”与“浓白烟雾”遮挡场景进行零泄漏微调，盲测困难组漏检／缩框减少 **`66.7%`**、Roboco 失误窗漏检从 32 次降至 **1 次（`-96.9%`）**。
+   - 去除正方形 `640×640` 上下高达 `43.75%` 的无效灰边，改用 **`384×640` 矩形输入**，保持绳子与黄标实际像素分辨率 100% 无损，同时让 DirectML 推理加速 **`37.7%`（`12.07 -> 7.52 ms`）**。
+2. **TensorRT CUDA Graph 单次提交管线（消除 WDDM 抢调度卡顿）**
+   - 通过纯 `ctypes` 将 `HtoD -> GPU 归一化 -> execute_async_v3 -> DtoH` 录制为单一 CUDA Graph（`cuGraphLaunch`，无需 `torch`），实机与游戏并行推理延迟由 `6.4 -> 4.3 ms (-33%)`、`>33 ms` 卡顿帧大减 **`-88.9%`**、因 GPU 卡顿造成的掉血降至 **`0 / 22`**。
+3. **Key-Up 物理高跳与急刹对策（`v05_arc_bw_brake_hold`）**
+   - 实证游戏为“松开按键瞬间起跳”，引入 `100–115 ms` 长按高跳破解红火加速减速陷阱；搭配 `1/f` 不对称 `floor HALF_B` 提前补偿、Kalman 同家族相位继承、以及针对“蓝风结束顶端急刹”的闭环防线（实机 `81 / 81` 次 **100% 过关**）。
+4. **跨硬件泛用化与新版操作界面**
+   - **自动延迟补偿（`AutoLatencyCompensator`）**：自动测量不同电脑的控制耗时与捕获方式（`DXGI` vs `MSS`）并平滑修正节拍，让高中低端显卡在默认 `Timing = 0` 下都能稳定起跳。
+   - **一键环境体检（`环境体检`）**：开局前检查显卡后端／TensorRT 缓存、16:9 窗口与主屏幕位置、管理员权限一致与否（防 UIPI 拦截点击），并提醒关闭 HDR／夜间模式。
+   - 支持手动切换 `自动 / TensorRT / DirectML` 后端、实时 FPS／延迟监控条与六国语言界面。
 
-程序启动时会根据所选模式的默认窗口大小和屏幕 DPI 调整显示。手动调整大小或最大化后，切换模式会保留当前窗口状态。点击左下角版本号会打开 Holodori-Auto 仓库。
+---
 
-### 浮排棋
+## 快速开始（免安装 `.exe` 版，普通玩家推荐）
 
-进入游戏内「浮排大战」的单人页面，然后选择 Holodori-Auto 的**浮排棋**。将**局数上限**设为 1～9999，点击**开始**，或在游戏前台按共享开始快捷键。局数以获胜且完成结算的对局计算。程序会推进可用的 Normal 关卡，并在游戏通过 Normal 第 30 关解锁 Challenge 后继续。
+1. 前往右侧 **[Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest)** 下载 `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip`。
+2. 将**整个文件夹完整解压**（请勿只单独移动 `.exe`，需保留同层的 `_internal/` 文件夹）。
+3. 双击运行 `Holodori-Auto-Jumper.exe`：
+   - 内置 **DirectML**，NVIDIA / AMD / Intel 显卡均可免装 Python 直接游玩。
+   - **（可选，NVIDIA 显卡追求极致低延迟）**：若想启用 TensorRT FP16 + CUDA Graph 加速，可将上游的 `accelerators/tensorrt/` 文件夹放进 `Holodori-Auto-Jumper.exe` 同级目录并保持后端为“自动”或“TensorRT”。首次启动 TensorRT 需编译当前显卡缓存引擎，约需等待 **4–8 分钟**（完成后以后均秒开）。
+4. 开局前先点击界面的 **“环境体检”** 确认全部绿灯，进入《hololive Dreams》跳绳界面后点击 **“开始”**（或按 `F8`）即可。
 
-**自动补充能量**默认关闭。开启后，程序可确认游戏内的一瓶道具补充后继续。浮排棋会检查前台的 16:9 游戏窗口、棋盘状态和合法落点高亮。标准八子局面可以查询公开的[动物将棋棋谱库](https://dobutsu.brianhliou.com/)，查询包含棋子、候补和行棋方的抽象棋盘。
+> **角色选用建议：** 请选用**头顶没有高帽或垂饰遮挡黄色三角形标记**的角色（实测 **奏 Kanade**、**萝卜子 Roboco-san** 均可突破 999），并建议关闭 Windows HDR、夜间模式和显卡滤镜。
 
-## 从源代码运行
+---
 
-使用 Windows x64 和 Python 3.13。普通克隆即可取得五个功能的源代码。
+## 从源码运行（`.py` 版）与自行打包
+
+需使用 **Windows 10/11 x64** 与 **Python 3.13**：
 
 ```powershell
-git clone https://github.com/harrykuang-dev/Holodori-Auto.git
-cd Holodori-Auto
+git clone https://github.com/HachiRoku-1228/holodori-auto-jumper.git
+cd holodori-auto-jumper
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt -r requirements-build.txt
 python -m pip install --force-reinstall --no-deps onnxruntime-directml==1.24.4
-python tools/fetch_models.py
-python main.py
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/main_ui.py
 ```
 
-以下步骤使用 DirectML。可选的 TensorRT 组件请参阅[架构与构建说明](document/ARCHITECTURE.md)。
+> 提示：`requirements.txt` 中的 `ddddocr` 会连带安装 CPU 版 `onnxruntime`，因此务必紧接着执行 `--force-reinstall --no-deps onnxruntime-directml==1.24.4` 恢复 DirectML 支持。
 
-模型安装命令会下载料理对应版本附带的 `models.zip`，核对锁定版本的文件大小与 SHA-256，再逐一验证模型后安装。只安装缺少的模型并保留已有文件；若已有模型内容不同，请先将该文件移至备份位置后重试。料理点击开始后会自动加载所选模型。
-
-已下载料理 Release 模型压缩包时，可运行 `python tools/fetch_models.py --archive C:\path\models.zip`。只需离线核对已安装模型时，运行 `python tools/fetch_models.py --check`。
-
-## 构建
-
-安装依赖与料理模型后运行：
-
+### 自行打包跳绳专用免安装 `.exe`
 ```powershell
-python tools/build_release.py --output dist/Holodori-Auto
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/tools/build_release.py --distpath dist --name Holodori-Auto-Jumper
+python components/jump_rope/tools/package_release.py --core dist/Holodori-Auto-Jumper --output release_assets
 ```
 
-标准 Windows 构建包含各功能资源和料理模型。运行或分发时请保留生成的完整便携式文件夹。
+### 运行完整测试套件
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+Set-Location components/jump_rope
+python -m pytest -q -m "not gui"
+python -m pytest -q -m gui
+```
 
-## 开发与维护
+---
 
-Holodori-Auto 以 `main.py` 为统一入口。五个功能的源代码均位于 `components/`，共用导航、语言、快捷键和 Windows 构建。程序一次在独立进程中运行一个功能。
+## 界面选项与高级说明
 
-| 功能 | 技术文档 |
-| --- | --- |
-| 猜高低 | [奖励 OCR](document/high-low/OCR.md) · [策略](document/high-low/STRATEGY.md) |
-| 钓鱼 | [识别与诊断](document/fishing/DEVELOPMENT.md) |
-| 跳绳 | [捕获、时序和模型](document/jump-rope/DEVELOPMENT.md) |
-| 料理 | [开发与诊断](document/cooking/DEVELOPMENT.md) · [模型推理](document/cooking/INFERENCE.md) |
-| 浮排棋 | [棋盘识别与落子跟踪](document/raft-chess.md) |
+- **环境体检（Env Check）**：快速检查 GPU 后端、游戏窗口比例（建议 16:9 如 `1280×720` 或 `1920×1080`）、主屏幕位置及 Windows 权限一致性（游戏若以管理员运行，本工具也需以管理员运行）。
+- **自动延迟补偿（Auto Latency）**：**建议保持开启（默认）**。自动根据当前设备与捕获方式的延迟进行平滑校准，跨硬件无需手动测延迟。仅当你希望纯靠上方滑块固定提前/推迟毫秒数时再关闭。
+- **开发者模式（Developer Mode）**：**日常游玩请保持关闭**（开启会持续编码保存截图并增加 CPU/磁盘负担）。仅在需要反馈 Bug 或进行失误分析时勾选，数据仅保存在本地 `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` 并打包 `diagnostics.zip`，绝不会自动上传任何数据。
 
-[技术文档索引](document/README.md)提供[架构与验证流程](document/ARCHITECTURE.md)和[开发维护流程](document/UPDATING.md)。GitHub Actions 会测试源代码并验证便携版。
+---
 
-## 声明与许可
+## 开源致谢与许可声明
 
-跳绳 1.3.3 与 YOLO 衍生权重采用 **AGPL-3.0-only**，钓鱼采用 **MIT**。猜高低与料理引用组件的现有 MIT 声明继续保留；NVIDIA 运行库、其他依赖及游戏美术维持各自条款。详见[许可与对应源代码](LICENSES.md)。[v1.3.1 源代码压缩包](https://github.com/harrykuang-dev/Holodori-Auto/archive/refs/tags/v1.3.1.zip)包含五个功能的源代码。[来源记录](document/SOURCE-ORIGINS.json)保留原始仓库和提交。
+衷心感谢 **harrykuang-dev** 创建并开源了奠定本项目基础的原始跳绳自动化项目：
+- **原始跳绳项目：** [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto)
+- **视觉模型基础：** [Ultralytics YOLO26](https://github.com/ultralytics/ultralytics)（AGPL-3.0）
+- **游戏著作权：** 《hololive Dreams》相关画面与角色权利归属 © COVER / © QualiArts, Inc.，不受本项目许可变更影响。
+
+本项目之跳绳程序本体、控制器、训练与导出工具及衍生 YOLO 权重均依上游规范采用 **AGPL-3.0-only** 许可发布。详细许可与来源清单请参阅 [`LICENSES.md`](LICENSES.md)、[`components/jump_rope/LICENSE`](components/jump_rope/LICENSE) 与 [`components/jump_rope/NOTICE.md`](components/jump_rope/NOTICE.md)。

@@ -1,6 +1,7 @@
 """Unit tests for V0.3 dynamic turner VFX detection, adaptive frequency, and mode-flip continuity."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
 import time
@@ -76,7 +77,10 @@ def test_turner_vfx_detector_synthetic_confirm_latch_and_bowl_rejection():
 
 
 def test_turner_vfx_real_failure_frames_smoke():
-    base = Path(r"D:\Holodori_JumpingRope\Holodori-videos")
+    videos_env = os.environ.get("HOLODORI_VIDEOS_DIR", "")
+    if not videos_env:
+        pytest.skip("Recorded failure screenshots unavailable (set HOLODORI_VIDEOS_DIR to enable)")
+    base = Path(videos_env)
     p_red = base / "diag_21_kanade_Ver2.4_six round/20261201-224017-990066/round-01/failure-window/023254.jpg"
     p_blue = base / "diag_22_roboco_Ver2.4_four round/20261201-232837-121558/round-01/failure-window/015911.jpg"
     p_bowl = base / "diag_21_kanade_Ver2.4_six round/20261201-224749-222320/round-01/failure-window/006291.jpg"

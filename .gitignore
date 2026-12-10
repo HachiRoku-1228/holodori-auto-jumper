@@ -12,3 +12,8 @@ outputs/
 analysis_out/
 .training-venv/
 training-work/
+*.mp4
+*.avi
+*.7z
+release_assets/
+.build-venv/

@@ -23,7 +23,7 @@ from session_flow import wait_for_result_page
 from vision import GameCapture
 from timing_control import DEFAULT_TIMING_POSITION, offset_ms, validate_timing_position
 
-APP_VERSION = '1.3.3'
+APP_VERSION = '1.0.0'
 LOG = logging.getLogger('jump-rope-auto')
 
 

@@ -2,8 +2,8 @@
 LANGUAGES = {'繁體中文': 'zh-TW', '简体中文': 'zh-CN', 'English': 'en', '日本語': 'ja', '한국어': 'ko', 'Indonesian': 'id'}
 
 TEXT = {'en': {'title': 'Auto Jump Rope',
-        'instructions': 'Open the jump-rope game screen, then select Start.\n'
-                        'Choose dark-colored, short-haired characters with few decorations.',
+        'instructions': 'Open the jump-rope screen, then select Start.\n'
+                        'Avoid tall headwear blocking the yellow marker (e.g. Kanade, Roboco).',
         'language': 'Language',
         'rounds': 'Round limit',
         'timing': 'Jump timing',
@@ -55,7 +55,7 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
                       'mode increases processing overhead.',
         'help_project': 'Project:'},
  'zh-TW': {'title': '自動跳繩',
-           'instructions': '先進入遊戲跳繩畫面，再點擊「開始」\n建議選用深色、短髮、裝飾少的角色',
+           'instructions': '先進入遊戲跳繩畫面，再點擊「開始」\n建議選用頭頂無高帽遮擋黃標的角色（如奏、蘿蔔子）',
            'language': '語言/Language',
            'rounds': '目標局數',
            'timing': '起跳時機',
@@ -103,7 +103,7 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
                          'Issue，並提供問題描述及本次執行的 diagnostics.zip。開啟開發者模式會增加效能負擔。',
            'help_project': '項目地址：'},
  'zh-CN': {'title': '自动跳绳',
-           'instructions': '先进入游戏跳绳画面，再点击“开始”\n建议选用深色、短发、装饰少的角色',
+           'instructions': '先进入游戏跳绳画面，再点击“开始”\n建议选用头顶无高帽遮挡黄标的角色（如奏、萝卜子）',
            'language': '语言/Language',
            'rounds': '目标局数',
            'timing': '起跳时机',
@@ -151,8 +151,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
                          'Issue，并提供问题描述及本次运行的 diagnostics.zip。开启开发者模式会增加性能负担。',
            'help_project': '项目地址：'},
  'ja': {'title': '自動なわとび',
-        'instructions': 'ゲームのなわとび画面を開いてから「開始」を押してください。\n'
-                        '暗い色で短髪、装飾の少ないキャラクターがおすすめです。',
+        'instructions': 'なわとび画面を開いてから「開始」を押してください。\n'
+                        '黄マークを隠す高い帽子等は避けてください（例：奏・ロボ子）',
         'language': '言語/Language',
         'rounds': 'プレイ回数',
         'timing': 'ジャンプのタイミング',
@@ -199,8 +199,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
         'help_usage': '不具合があれば、下記プロジェクトのIssueに状況と今回の diagnostics.zip を添えて報告してください。開発者モードでは処理負荷が増加します。',
         'help_project': 'プロジェクト：'},
  'ko': {'title': '자동 줄넘기',
-        'instructions': '게임의 줄넘기 화면을 연 다음 시작을 누르세요.\n'
-                        '어두운 색상, 짧은 머리, 장식이 적은 캐릭터를 권장합니다.',
+        'instructions': '줄넘기 화면을 연 뒤 시작을 누르세요.\n'
+                        '노란 마커를 가리는 큰 모자는 피하세요(예: 카나데·로보코).',
         'language': '언어/Language',
         'rounds': '목표 라운드',
         'timing': '점프 타이밍',
@@ -248,8 +248,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
                       '문제 설명과 이번 실행의 diagnostics.zip을 첨부하세요. 개발자 모드는 처리 부하를 증가시킵니다.',
         'help_project': '프로젝트:'},
  'id': {'title': 'Lompat Tali Otomatis',
-        'instructions': 'Buka layar permainan lompat tali, lalu pilih Mulai.\n'
-                        'Pilih karakter berwarna gelap, berambut pendek, dengan sedikit hiasan.',
+        'instructions': 'Buka layar lompat tali, lalu pilih Mulai.\n'
+                        'Hindari topi tinggi yang menutupi tanda kuning (mis. Kanade, Roboco).',
         'language': 'Bahasa/Language',
         'rounds': 'Batas ronde',
         'timing': 'Waktu lompat',
@@ -314,6 +314,14 @@ TEXT['en'].update({
     'model_preparing': 'Loading AI model…', 'model_building_trt': 'Optimizing TensorRT engine (4–8 min first run, please wait)…',
     'telemetry_idle_cached': 'Ready · {mode} (cached)', 'telemetry_idle_build': 'Ready · {mode} (1st run builds 4–8m)', 'telemetry_idle_dml': 'Ready · DirectML',
     'telemetry_live': '{fps:.1f} FPS · Model {model:.1f}ms · E2E {e2e:.1f}ms · Auto {offset:+.1f}ms{tag}',
+    'help_title': 'Advanced Options & Project Info',
+    'help': 'Keep OFF for normal play (adds CPU/disk overhead). Enable only when reporting bugs or analyzing misses: saves local screenshots and diagnostics.json (GPU/driver, detections, timing, focus) and packs diagnostics.zip. Files are never uploaded automatically.',
+    'help_usage': 'Need help? Open an Issue at our repository below and attach diagnostics.zip.',
+    'help_auto_latency_title': 'Auto Latency Compensation',
+    'help_auto_latency': 'Keep ON by default. Automatically measures runtime latency and capture mode (DXGI / MSS) to keep timing aligned across different GPUs and displays. Turn OFF only if you prefer fixed manual slider tuning.',
+    'help_project': 'Project & Open-Source Credits (AGPL-3.0-only)',
+    'help_credits_title': 'Thanks to the original open-source project:',
+    'help_credits_origin': 'Hololive-Dreams-Jump-Rope-Auto (harrykuang-dev)',
 })
 TEXT['zh-TW'].update({
     'score_limit': '停止分數', 'unlimited': '不限', 'score_wait': '已達 {score} 分，等待本局結算',
@@ -328,6 +336,14 @@ TEXT['zh-TW'].update({
     'model_preparing': '正在載入辨識模型…', 'model_building_trt': '首次最佳化 TensorRT 引擎（約 4–8 分鐘，請勿關閉）…',
     'telemetry_idle_cached': '就緒 · {mode}（已快取）', 'telemetry_idle_build': '就緒 · {mode}（首次啟動編譯 4–8 分鐘）', 'telemetry_idle_dml': '就緒 · DirectML',
     'telemetry_live': '{fps:.1f} FPS · 模型 {model:.1f}ms · 延遲 {e2e:.1f}ms · 補償 {offset:+.1f}ms{tag}',
+    'help_title': '進階選項與專案說明',
+    'help': '一般遊玩無需開啟（會增加磁碟與 CPU 負擔）。僅在回報 Bug 或分析失誤時勾選：可將顯卡/驅動、辨識軌跡、按鍵時序、焦點變化與關鍵截圖存為本機 diagnostics.json 並打包 diagnostics.zip，資料絕不會自動上傳。',
+    'help_usage': '如遇異常，可至下方專案地址提交 Issue，並附上問題描述與本次產生的 diagnostics.zip。',
+    'help_auto_latency_title': '自動延遲補償',
+    'help_auto_latency': '建議保持開啟（預設）。程式會依據每台電腦實測的控制耗時與擷取模式（DXGI / MSS）動態修正起跳時機，跨顯卡也能維持穩定節拍；僅當你想用上方滑桿純手動微調時才需要關閉。',
+    'help_project': '專案地址與開源致謝（AGPL-3.0-only）',
+    'help_credits_title': '感謝原始開源跳繩專案奠定基礎：',
+    'help_credits_origin': 'Hololive-Dreams-Jump-Rope-Auto (harrykuang-dev)',
 })
 TEXT['zh-CN'].update({
     'score_limit': '停止分数', 'unlimited': '不限', 'score_wait': '已达 {score} 分，等待本局结算',
@@ -342,6 +358,14 @@ TEXT['zh-CN'].update({
     'model_preparing': '正在加载识别模型…', 'model_building_trt': '首次优化 TensorRT 引擎（约 4–8 分钟，请勿关闭）…',
     'telemetry_idle_cached': '就绪 · {mode}（已缓存）', 'telemetry_idle_build': '就绪 · {mode}（首次编译约 4–8 分钟）', 'telemetry_idle_dml': '就绪 · DirectML',
     'telemetry_live': '{fps:.1f} FPS · 模型 {model:.1f}ms · 延迟 {e2e:.1f}ms · 补偿 {offset:+.1f}ms{tag}',
+    'help_title': '高级选项与项目说明',
+    'help': '日常游玩无需开启（会增加磁盘与 CPU 负担）。仅在反馈 Bug 或分析失误时勾选：可在本地记录显卡/驱动、识别轨迹、按键时序、焦点变化与关键截图到 diagnostics.json 并打包 diagnostics.zip，资料绝不会自动上传。',
+    'help_usage': '如遇异常，请至下方项目地址提交 Issue，并附上问题描述与本次生成的 diagnostics.zip。',
+    'help_auto_latency_title': '自动延迟补偿',
+    'help_auto_latency': '建议保持开启（默认）。程序会根据当前硬件控制耗时与捕获模式（DXGI / MSS）动态校准起跳时机，不同显卡也能保持稳定节拍；仅当你希望纯手动使用滑块微调时再关闭。',
+    'help_project': '项目地址与开源致谢（AGPL-3.0-only）',
+    'help_credits_title': '感谢原始开源跳绳项目奠定基础：',
+    'help_credits_origin': 'Hololive-Dreams-Jump-Rope-Auto (harrykuang-dev)',
 })
 TEXT['ja'].update({
     'score_limit': '停止スコア', 'unlimited': '無制限', 'score_wait': '{score}点に到達、ラウンド終了を待機中',
@@ -356,6 +380,14 @@ TEXT['ja'].update({
     'model_preparing': 'AIモデルを読み込み中…', 'model_building_trt': '初回TensorRT最適化中（約4～8分、閉じずにお待ちください）…',
     'telemetry_idle_cached': '待機中 · {mode}（キャッシュ済）', 'telemetry_idle_build': '待機中 · {mode}（初回ビルド約4～8分）', 'telemetry_idle_dml': '待機中 · DirectML',
     'telemetry_live': '{fps:.1f} FPS · 推論 {model:.1f}ms · 遅延 {e2e:.1f}ms · 補正 {offset:+.1f}ms{tag}',
+    'help_title': '詳細設定とプロジェクト情報',
+    'help': '通常プレイ時はオフを推奨（負荷が増加します）。不具合報告やミス分析時のみ有効にしてください。GPU情報・認識記録・入力時刻・フォーカス変化・スクリーンショットをローカルの diagnostics.json / diagnostics.zip に保存します（自動送信なし）。',
+    'help_usage': '不具合報告時は下記プロジェクトの Issue に状況と diagnostics.zip を添付してください。',
+    'help_auto_latency_title': '自動遅延補正',
+    'help_auto_latency': '既定でオンのままお使いください。実行環境の処理時間とキャプチャー方式（DXGI / MSS）に応じてタイミングを自動補正します。スライダーを手動固定したい場合のみオフにしてください。',
+    'help_project': 'プロジェクト＆オープンソース謝辞（AGPL-3.0-only）',
+    'help_credits_title': '基盤となったオリジナルプロジェクトに感謝します：',
+    'help_credits_origin': 'Hololive-Dreams-Jump-Rope-Auto (harrykuang-dev)',
 })
 TEXT['ko'].update({
     'score_limit': '중지 점수', 'unlimited': '제한 없음', 'score_wait': '{score}점 도달, 이번 라운드 종료 대기 중',
@@ -370,6 +402,14 @@ TEXT['ko'].update({
     'model_preparing': 'AI 모델 불러오는 중…', 'model_building_trt': '첫 TensorRT 엔진 최적화 중(4~8분 소요, 닫지 마세요)…',
     'telemetry_idle_cached': '준비됨 · {mode} (캐시됨)', 'telemetry_idle_build': '준비됨 · {mode} (첫 실행 빌드 4~8분)', 'telemetry_idle_dml': '준비됨 · DirectML',
     'telemetry_live': '{fps:.1f} FPS · 모델 {model:.1f}ms · 지연 {e2e:.1f}ms · 보정 {offset:+.1f}ms{tag}',
+    'help_title': '고급 옵션 및 프로젝트 정보',
+    'help': '일반 플레이 시에는 꺼 두세요(부하 증가). 버그 제보나 실패 분석 시에만 켜면 GPU·인식 기록·입력 시각·포커스 변화·스크린샷을 로컬 diagnostics.json 및 diagnostics.zip으로 저장합니다(자동 업로드 없음).',
+    'help_usage': '문제가 발생하면 아래 프로젝트 Issue에 설명과 diagnostics.zip을 첨부해 주세요.',
+    'help_auto_latency_title': '자동 지연 보정',
+    'help_auto_latency': '기본적으로 켜 두는 것을 권장합니다. PC의 제어 지연과 캡처 방식(DXGI / MSS)을 측정해 점프 타이밍을 자동 보정합니다. 수동 슬라이더만 고정해 쓰려면 끄세요.',
+    'help_project': '프로젝트 및 오픈소스 감사 (AGPL-3.0-only)',
+    'help_credits_title': '기반이 된 원본 오픈소스 프로젝트에 감사드립니다:',
+    'help_credits_origin': 'Hololive-Dreams-Jump-Rope-Auto (harrykuang-dev)',
 })
 TEXT['id'].update({
     'score_limit': 'Batas skor', 'unlimited': 'Tanpa batas', 'score_wait': 'Mencapai {score}, menunggu ronde berakhir',
@@ -384,6 +424,14 @@ TEXT['id'].update({
     'model_preparing': 'Memuat model AI…', 'model_building_trt': 'Mengoptimalkan TensorRT (4–8 menit pertama kali, mohon tunggu)…',
     'telemetry_idle_cached': 'Siap · {mode} (cache)', 'telemetry_idle_build': 'Siap · {mode} (build awal 4–8 mnt)', 'telemetry_idle_dml': 'Siap · DirectML',
     'telemetry_live': '{fps:.1f} FPS · Model {model:.1f}ms · E2E {e2e:.1f}ms · Auto {offset:+.1f}ms{tag}',
+    'help_title': 'Opsi Lanjutan & Info Proyek',
+    'help': 'Matikan saat bermain normal (menambah beban). Aktifkan hanya saat melapor bug atau analisis gagal: menyimpan info GPU, log deteksi, timing, fokus, dan tangkapan layar ke diagnostics.json / diagnostics.zip lokal (tidak pernah diunggah otomatis).',
+    'help_usage': 'Jika bermasalah, buka Issue di tautan proyek di bawah dan lampirkan diagnostics.zip.',
+    'help_auto_latency_title': 'Kompensasi Latensi Otomatis',
+    'help_auto_latency': 'Biarkan AKTIF secara default. Mengukur latensi runtime dan mode tangkapan (DXGI / MSS) secara otomatis agar timing konsisten di berbagai GPU. Matikan hanya jika ingin menyetel slider manual tetap.',
+    'help_project': 'Proyek & Kredit Open-Source (AGPL-3.0-only)',
+    'help_credits_title': 'Terima kasih kepada proyek open-source aslinya:',
+    'help_credits_origin': 'Hololive-Dreams-Jump-Rope-Auto (harrykuang-dev)',
 })
 
 def text(language, message_key, **values):

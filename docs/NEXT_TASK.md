@@ -8,7 +8,7 @@
    - **Upstream-to-Current Guide:** Created [`docs/IMPROVEMENTS_FROM_UPSTREAM.md`](IMPROVEMENTS_FROM_UPSTREAM.md) summarizing all algorithmic, perception, GPU runtime, and UX improvements from upstream `Holodori-Auto` v1.3.3.
 2. **UI Visual Sanity Check (User Launch):**
    ```powershell
-   D:\Holodori_JumpingRope\hoppin-rope-opt\.venv\Scripts\python.exe D:\Holodori_JumpingRope\hoppin-rope-opt\components\jump_rope\main_ui.py
+   .\.venv\Scripts\python.exe components/jump_rope/main_ui.py
    ```
    - Verify the new **GPU Backend** selector, **Auto Latency** checkbox, **Env Check** dialog, and live FPS/E2E strip.
 3. **Remaining Open-Source / Optional Roadmap:**

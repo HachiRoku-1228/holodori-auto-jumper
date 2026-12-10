@@ -25,7 +25,8 @@ from batch_session import APP_VERSION, BatchSession, SessionConfig, diagnostic_b
 from preflight import is_tensorrt_cached, run_preflight
 from timing_control import DEFAULT_TIMING_POSITION
 
-PROJECT_URL = 'https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto'
+PROJECT_URL = 'https://github.com/HachiRoku-1228/holodori-auto-jumper'
+ORIGIN_URL = 'https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto'
 
 
 def window_dpi(root):
@@ -645,10 +646,10 @@ class JumpRopeApp:
         dialog.resizable(False,False)
         dialog.title(self.tr('help_title'))
         dialog.transient(self.root)
-        panel = ttk.Frame(dialog,padding=self.px(20))
+        panel = ttk.Frame(dialog,padding=self.px(16))
         panel.pack(fill='both',expand=True)
         self.help_dialog = dialog
-        wrap = min(self.px(420),window_work_area(self.root)[0]-self.px(80))
+        wrap = min(self.px(440),window_work_area(self.root)[0]-self.px(80))
         def paragraph(parent,value,pady=0,bold=False):
             widget = ttk.Label(parent,text=value,style='Card.TLabel' if bold else 'CardMuted.TLabel',
                                wraplength=wrap,justify='left')
@@ -661,16 +662,22 @@ class JumpRopeApp:
             widget.pack(anchor='w',pady=pady)
             widget.bind('<Button-1>',lambda _:command())
             widget.bind('<Return>',lambda _:command())
-        diagnostics = ttk.Frame(panel,style='Card.TFrame',padding=self.px(16))
-        diagnostics.pack(fill='x',pady=(0,self.px(12)))
-        paragraph(diagnostics,self.tr('diagnostics'),(0,self.px(8)),bold=True)
-        paragraph(diagnostics,self.tr('help')+'\n\n'+self.tr('help_location'))
-        link(diagnostics,str(self.diagnostics_directory()),self.open_diagnostics,(self.px(4),0))
-        paragraph(diagnostics,self.tr('help_usage'),(self.px(12),0))
-        project = ttk.Frame(panel,style='Card.TFrame',padding=self.px(16))
-        project.pack(fill='x',pady=(0,self.px(12)))
-        paragraph(project,self.tr('help_project'),(0,self.px(8)),bold=True)
+        diagnostics = ttk.Frame(panel,style='Card.TFrame',padding=self.px(12))
+        diagnostics.pack(fill='x',pady=(0,self.px(8)))
+        paragraph(diagnostics,self.tr('diagnostics'),(0,self.px(6)),bold=True)
+        paragraph(diagnostics,self.tr('help')+'\n'+self.tr('help_location'))
+        link(diagnostics,str(self.diagnostics_directory()),self.open_diagnostics,(self.px(2),0))
+        paragraph(diagnostics,self.tr('help_usage'),(self.px(6),0))
+        latency_card = ttk.Frame(panel,style='Card.TFrame',padding=self.px(12))
+        latency_card.pack(fill='x',pady=(0,self.px(8)))
+        paragraph(latency_card,self.tr('help_auto_latency_title'),(0,self.px(6)),bold=True)
+        paragraph(latency_card,self.tr('help_auto_latency'))
+        project = ttk.Frame(panel,style='Card.TFrame',padding=self.px(12))
+        project.pack(fill='x',pady=(0,self.px(10)))
+        paragraph(project,self.tr('help_project'),(0,self.px(6)),bold=True)
         link(project,PROJECT_URL,lambda:webbrowser.open(PROJECT_URL))
+        paragraph(project,self.tr('help_credits_title'),(self.px(8),self.px(2)))
+        link(project,self.tr('help_credits_origin'),lambda:webbrowser.open(ORIGIN_URL),(self.px(2),0))
         close = ttk.Button(panel,text=self.tr('close'),style='Dialog.TButton',command=dialog.destroy)
         close.pack(anchor='e')
         dialog.bind('<Escape>',lambda _:dialog.destroy())

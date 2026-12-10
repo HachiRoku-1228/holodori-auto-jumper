@@ -1,5 +1,7 @@
 # Licensing and corresponding source
 
+> **Derivative Fork Notice (`v1.0.0`):** [Holodori Auto Jumper](https://github.com/HachiRoku-1228/holodori-auto-jumper) modifies and optimizes the Jump Rope component and derived YOLO weights under **AGPL-3.0-only**, derived from upstream [`harrykuang-dev/Holodori-Auto`](https://github.com/harrykuang-dev/Holodori-Auto) and [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto). All original copyright notices, licenses, and source origin records are preserved below.
+
 Holodori-Auto distributes source, models and dependencies with their respective licenses and notices.
 
 | Feature | Source origin | License and notices |

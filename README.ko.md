@@ -1,83 +1,105 @@
-# Holodori-Auto
+# Holodori Auto Jumper (홀로라이브 드림즈 자동 줄넘기 최적화판)
 
-[English](README.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Indonesian](README.id.md)
 
-Holodori-Auto는 *hololive Dreams*의 **하이&로**, **낚시**, **줄넘기**, **요리**, **뗏목 장기** 미니게임을 자동화하는 Windows 프로그램입니다. 탐색 영역에서 모드를 선택하면 해당 모드의 조작과 통계 기능을 사용할 수 있습니다. 언어 설정과 시작·중지 단축키는 모든 모드에 공통으로 적용됩니다.
+**Holodori Auto Jumper (`v1.0.0`)** 는 *hololive Dreams* 의 미니게임 **점핑 로프 (Hoppin' Rope)** 를 위한 고정밀·저지연 Windows 자동 점프 프로그램입니다. 원작 오픈소스 프로젝트 [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto) (`v1.3.3`) 에서 포크하여 대대적으로 최적화했습니다.
 
-## 다운로드
+가림(오클루전) 대응 파인튜닝, 무손실 `384×640` 직사각형 추론, CUDA Graph 단일 제출, 물리 기반 제어 상태 머신 개선을 통해 실기 평균 점수를 원본 `~151–278` 점에서 **전체 평균 `800.50` / 중앙값 `868.0`** 으로 끌어올렸으며, **공식 상한 `999` 점 달성률 `50.0%` (하트 1–2개 유지)** 를 달성했습니다.
 
-[Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest)에서 `Holodori-Auto-v1.3.1-windows.7z`를 다운로드하고 7-Zip으로 압축을 푼 뒤 `Holodori-Auto.exe`를 실행하세요. 전체 폴더를 함께 보관하세요. Python이나 CUDA Toolkit을 별도로 설치할 필요는 없습니다.
+---
 
-표준 패키지에는 줄넘기와 요리에서 사용하는 DirectML이 포함됩니다. 줄넘기에는 DirectML 또는 TensorRT를 지원하는 GPU가 필요합니다. 요리는 CPU로도 전환할 수 있습니다.
+## 실기 벤치마크 요약
 
-호환되는 NVIDIA GPU에서 TensorRT를 사용하려면 [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest)에서 `Holodori-Auto-v1.3.1-tensorrt.7z`를 다운로드하세요. 프로그램을 종료한 다음 `Holodori-Auto.exe`가 있는 폴더에 압축을 풉니다. 실행 파일 옆에 `accelerators/tensorrt/` 폴더가 있는지 확인하고 프로그램을 다시 실행하세요. TensorRT를 처음 사용하면 해당 GPU의 엔진을 만들고 이후 실행을 위해 캐시에 저장합니다.
+측정 환경: RTX 4050 Laptop, 1080p 창 모드 게임, 기본값 `Timing = 0` (개발자 모드 기록 활성):
 
-## 사용 방법
+| 버전 | 카나데 평균 / 최고 | 로보코 평균 / 최고 | 종합 평균 / 중앙값 | `999` 만점률 | 주요 성과 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| 원본 기준 (`v1.3.3`) | `278.5` / `288` | `151.0` / `201` | `~215` / — | `0%` | 이중 점프 및 감속 조기 착지 빈발 |
+| **V1.0.0 (`V0.5.1` 코어 + `V0.6` UI)** | **`787.00`** / **`999`** | **`820.75`** / **`999`** | **`800.50` / `868.0`** | **`50.0% (5/10)`** | **`90%` 판 `>= 621`**, **`55.2–55.6 FPS`**, **GPU 지연 탈락 `0`회** |
 
-1. 게임을 실행하고 사용할 미니게임 화면으로 이동합니다.
-2. Holodori-Auto를 실행하고 탐색 영역에서 해당 기능을 선택합니다.
-3. 공통 언어와 시작·중지 단축키를 설정한 뒤 선택한 기능을 조작합니다. 요리는 **시작**을 누르면 선택한 모델을 자동으로 불러오고 준비가 끝나면 시작합니다. 로딩 중에는 **중지**로 취소할 수 있습니다.
-4. 기능을 전환하기 전에 실행을 중지합니다. 현재 기능이 완전히 종료된 후 같은 창에서 선택한 기능을 엽니다.
+`v1.3.3` 부터 `v1.0.0` 까지의 전체 실험 및 실패 분석 문서는 아래에서 확인할 수 있습니다:
+- [원본 대비 주요 개선 총정리 (번체 중문)](docs/IMPROVEMENTS_FROM_UPSTREAM.md)
+- [실기 벤치마크 기록 (Benchmark)](docs/BENCHMARK.md)
+- [실험 로그 (Experiments)](docs/EXPERIMENTS.md)
+- [실패 프레임 분석 보고서 (Failure Analysis)](docs/FAILURE_ANALYSIS.md)
+- [변경 내역 (CHANGELOG)](CHANGELOG.md)
 
-선택한 기능 하나만 실행됩니다. 공통 언어와 단축키 설정은 현재 기능에 적용되며 기능을 전환해도 유지됩니다. 각 화면에서 중복되는 설정 행은 숨겨집니다. 새 단축키를 입력하는 동안 현재 기능의 단축키 감지를 일시 중지하고, 입력이 끝나면 다시 시작합니다.
+---
 
-공통 설정은 `%LOCALAPPDATA%\HolodoriAuto\settings.json`에 저장됩니다. 처음 실행할 때 기존 High & Low의 언어와 단축키 설정이 있으면 우선 적용합니다. 기존 설정이 없으면 번체 중국어, 시작 **F8**, 중지 **INSERT**가 기본값입니다. 통계, 게임 기록, 기능별 옵션은 원본 프로그램의 데이터 위치를 계속 사용합니다.
+## 원본 대비 5대 핵심 개선
 
-Windows 10/11 x64와 Windows용 게임 클라이언트가 필요합니다. 실행 중에는 게임 화면이 보이도록 유지하고, 선택한 모드의 해상도, 화면 캡처, 전경 실행 요구 사항을 따르세요.
+1. **거대 그릇·연기 가림 미세조정 + 무손실 `384×640` 직사각형 모델 (`-39.6%` 연산량)**
+   - 줄을 돌리는 캐릭터의 대형 그릇·짙은 연기 가림을 데이터 누수 없이 재학습해 블라인드 난제 미검출·축소를 **`-66.7%`**, 로보코 실패 구간 미검출을 32회에서 **1회 (`-96.9%`)** 로 줄였습니다.
+   - 정사각형 `640×640` 입력 상하 `43.75%` 의 불필요한 회색 여백을 제거한 **`384×640` 직사각형 모델**로 전환하여 화질 손실 없이 DirectML 추론 속도를 **`37.7%` (`12.07 -> 7.52 ms`)** 단축했습니다.
+2. **TensorRT CUDA Graph 단일 제출 파이프라인**
+   - `torch` 의존성 없이 순수 `ctypes` 로 `HtoD -> 정규화 -> execute_async_v3 -> DtoH` 를 단일 CUDA Graph (`cuGraphLaunch`) 로 캡처하여 WDDM 컨텍스트 전환 병목을 해소했습니다 (`6.4 -> 4.3 ms [-33%]`, `>33 ms` 프레임 드랍 **`-88.9%`**, GPU 스톨 실수 **`0 / 22`**).
+3. **Key-Up 물리 하이점프 & 급정거 방어 (`v05_arc_bw_brake_hold`)**
+   - 키를 떼는 순간 점프가 발동하는 물리 특성을 규명해 `100–115 ms` 홀드 하이점프로 붉은 불꽃 감속 함정을 돌파했고, `1/f` 비대칭 `floor HALF_B` 보정 및 푸른 바람 종료 직후 상단 급브레이크 방어(`81 / 81`, **100%** 생존)를 구현했습니다.
+4. **타 환경 범용화 & 업그레이드된 UI**
+   - **자동 지연 보정 (`AutoLatencyCompensator`)**: PC 별 제어 지연과 캡처 백엔드 (`DXGI` / `MSS`) 를 자동 측정해 타이밍을 보정합니다.
+   - **환경 점검 (`Env Check`)**: GPU 백엔드, 16:9 창 비율 및 주 모니터 위치, 관리자 권한 일치(UIPI 입력 차단 방지), HDR/야간 모드 해제 여부를 시작 전에 점검합니다.
+   - `자동 / TensorRT / DirectML` 선택 드롭다운, 실시간 FPS/지연 모니터링 바, 6개국어 UI를 지원합니다.
 
-실행 시 선택한 모드의 기본 창 크기가 화면 DPI에 맞게 조정됩니다. 창 크기를 변경하거나 최대화한 뒤 모드를 전환해도 현재 창 상태가 유지됩니다. 왼쪽 아래 버전 표시를 클릭하면 Holodori-Auto 저장소가 열립니다.
+---
 
-### 뗏목 장기
+## 빠른 시작 (무설치 `.exe` 버전 — 일반 사용자 권장)
 
-게임에서 「둥실둥실 파이트」의 솔로 화면을 열고 Holodori-Auto의 **뗏목 장기**를 선택합니다. 대국 수 제한은 1~9999이며, 승리해 결과 확인을 마친 대국을 셉니다. Normal을 진행하고 게임에서 Normal 30을 완료해 Challenge가 열리면 이어서 진행합니다.
+1. 오른쪽 **[Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest)** 에서 `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip` 을 다운로드합니다.
+2. **전체 폴더의 압축을 해제**하세요 (`Holodori-Auto-Jumper.exe` 와 `_internal/` 폴더가 함께 있어야 합니다).
+3. `Holodori-Auto-Jumper.exe` 를 실행합니다:
+   - **DirectML** 이 내장되어 있어 NVIDIA / AMD / Intel GPU 에서 Python 설치 없이 바로 실행됩니다.
+   - **(선택, NVIDIA GPU 최고 성능용)**: TensorRT FP16 + CUDA Graph 를 사용하려면 원본 배포의 `accelerators/tensorrt/` 폴더를 `Holodori-Auto-Jumper.exe` 옆에 배치하세요. 첫 실행 시 현재 GPU용 엔진 컴파일에 **4~8분**이 소요되며 이후 즉시 실행됩니다.
+4. UI 의 **「환경 점검」** 으로 정상 상태를 확인한 뒤 게임 줄넘기 화면에서 **「시작」** (또는 `F8`) 을 누르세요.
 
-**에너지 자동 충전**은 기본적으로 꺼져 있습니다. 켜면 회복 아이템 한 개 사용을 확인한 뒤 계속합니다. 클릭 전에 전면에 있는 16:9 게임 창과 유효한 착수 위치를 확인합니다. 표준 8개 말의 국면은 보드, 보유 말과 차례 정보로 [동물 장기 데이터베이스](https://dobutsu.brianhliou.com/)를 조회할 수 있습니다.
+> **캐릭터 선택 팁:** 머리 위 노란 삼각형 마커를 가리는 **큰 모자나 높은 장식이 없는 캐릭터**를 권장합니다(카나데·로보코 `999` 검증 완료). Windows HDR, 야간 모드, GPU 색상 필터는 꺼 두세요.
 
-## 소스에서 실행
+---
 
-Windows x64와 Python 3.13을 사용합니다. 일반적인 복제 명령으로 다섯 기능의 소스를 모두 받을 수 있습니다.
+## 소스 코드로 실행 (`.py`) 및 빌드
+
+**Windows 10/11 x64** 및 **Python 3.13** 이 필요합니다:
 
 ```powershell
-git clone https://github.com/harrykuang-dev/Holodori-Auto.git
-cd Holodori-Auto
+git clone https://github.com/HachiRoku-1228/holodori-auto-jumper.git
+cd holodori-auto-jumper
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt -r requirements-build.txt
 python -m pip install --force-reinstall --no-deps onnxruntime-directml==1.24.4
-python tools/fetch_models.py
-python main.py
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/main_ui.py
 ```
 
-아래 절차는 DirectML을 사용합니다. 선택 사항인 TensorRT 구성 요소는 [구조 및 빌드 문서](document/ARCHITECTURE.md)를 참조하세요.
-
-모델 설치 명령은 요리의 해당 릴리스에서 `models.zip`을 다운로드하고, 고정된 파일 크기와 SHA-256을 대조합니다. 각 모델도 검증한 후 누락된 모델만 설치합니다. 기존 파일은 유지합니다. 기존 모델의 내용이 다르면 해당 파일을 백업 위치로 이동한 후 다시 실행하세요. 요리는 시작을 누르면 선택한 모델을 자동으로 불러옵니다.
-
-요리 릴리스에서 이미 다운로드한 압축 파일을 사용하려면 `python tools/fetch_models.py --archive C:\path\models.zip`을 실행합니다. 설치된 모델을 오프라인으로 검증하려면 `python tools/fetch_models.py --check`를 실행합니다.
-
-## 빌드
-
-의존성과 요리 모델을 설치한 후 실행합니다.
-
+### 단독 `.exe` 빌드
 ```powershell
-python tools/build_release.py --output dist/Holodori-Auto
+$env:PYTHONPATH = (Get-Location).Path
+python components/jump_rope/tools/build_release.py --distpath dist --name Holodori-Auto-Jumper
+python components/jump_rope/tools/package_release.py --core dist/Holodori-Auto-Jumper --output release_assets
 ```
 
-표준 Windows 빌드에는 각 기능의 리소스와 요리 모델이 포함됩니다. 실행하거나 배포할 때 생성된 포터블 폴더 전체를 함께 보관하세요.
+### 테스트 실행
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+Set-Location components/jump_rope
+python -m pytest -q -m "not gui"
+python -m pytest -q -m gui
+```
 
-## 개발 및 유지보수
+---
 
-Holodori-Auto는 `main.py`로 시작합니다. 다섯 기능의 소스는 `components/`에 있으며 탐색, 언어, 단축키, Windows 빌드를 공유합니다. 한 번에 한 기능을 별도의 프로세스에서 실행합니다.
+## UI 옵션 안내
 
-| 기능 | 기술 자료 |
-| --- | --- |
-| 하이&로 | [OCR](document/high-low/OCR.md) · [전략](document/high-low/STRATEGY.md) |
-| 낚시 | [인식 및 진단](document/fishing/DEVELOPMENT.md) |
-| 줄넘기 | [캡처, 타이밍 및 모델](document/jump-rope/DEVELOPMENT.md) |
-| 요리 | [개발 및 진단](document/cooking/DEVELOPMENT.md) · [추론](document/cooking/INFERENCE.md) |
-| 뗏목 장기 | [보드 인식과 수 추적](document/raft-chess.md) |
+- **환경 점검 (Env Check)**: GPU 백엔드, 16:9 게임 창, 주 모니터 여부, 게임과 프로그램의 권한 일치를 확인합니다.
+- **자동 지연 보정 (Auto Latency)**: **기본 켜짐 상태를 권장**합니다. 다양한 GPU 환경에서도 슬라이더 `0` 기준으로 자동 보정하며, 수동 슬라이더 값만 고정해 사용하려면 끄세요.
+- **개발자 모드 (Developer Mode)**: **일반 플레이 시 꺼 두세요** (스크린샷 및 JSON 저장으로 부하가 증가합니다). 버그 제보나 실패 분석 시에만 켜면 `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` 에만 로컬 저장되며 자동 업로드되지 않습니다.
 
-[기술 문서 목록](document/README.md)에서 [구조 및 검증 절차](document/ARCHITECTURE.md)와 [개발 및 유지보수 절차](document/UPDATING.md)를 확인할 수 있습니다. GitHub Actions는 소스를 테스트하고 포터블 빌드를 검증합니다.
+---
 
-## 권리 및 라이선스
+## 감사 인사 및 라이선스
 
-줄넘기 1.3.3과 YOLO 파생 가중치는 **AGPL-3.0-only**, 낚시는 **MIT**를 사용합니다. 하이&로와 요리가 참조하는 구성 요소의 기존 MIT 고지는 유지됩니다. NVIDIA 런타임, 기타 의존성 및 게임 이미지에는 각각의 조건이 적용됩니다. [라이선스 및 대응 소스](LICENSES.md). [v1.3.1 소스 압축 파일](https://github.com/harrykuang-dev/Holodori-Auto/archive/refs/tags/v1.3.1.zip)에는 다섯 기능의 소스가 포함됩니다. [소스 출처](document/SOURCE-ORIGINS.json)에서 원본 저장소와 커밋을 확인할 수 있습니다.
+본 프로젝트의 토대가 된 원본 자동 줄넘기 오픈소스를 제작·공개해 주신 **harrykuang-dev** 님께 깊이 감사드립니다:
+- **원본 프로젝트:** [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto)
+- **기반 탐지 모델:** [Ultralytics YOLO26](https://github.com/ultralytics/ultralytics) (AGPL-3.0)
+- **게임 저작권:** *hololive Dreams* © COVER / © QualiArts, Inc. (본 저장소 라이선스 적용 제외)
+
+본 저장소의 줄넘기 프로그램, 컨트롤러, 학습/내보내기 도구 및 파생 YOLO 가중치는 **AGPL-3.0-only** 를 따릅니다. 자세한 내용은 [`LICENSES.md`](LICENSES.md), [`components/jump_rope/LICENSE`](components/jump_rope/LICENSE), [`components/jump_rope/NOTICE.md`](components/jump_rope/NOTICE.md) 를 참고하세요.

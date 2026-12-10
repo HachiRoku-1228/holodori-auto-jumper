@@ -4,9 +4,10 @@ import argparse,subprocess,sys
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--distpath',default='dist')
-    parser.add_argument('--name',default='HololiveDreamsJumpRopeAuto-1.3.3')
+    parser.add_argument('--name',default='Holodori-Auto-Jumper')
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
+    repo_root=root.parents[1]
     # Optional TensorRT imports stdlib modules dynamically. Keep the interpreter
     # complete without embedding training frameworks or NVIDIA libraries.
     excluded_stdlib={'antigravity','this','idlelib','turtledemo','turtle','ensurepip','venv','test'}
@@ -14,12 +15,27 @@ def main():
     for name in sorted(sys.stdlib_module_names):
         if name not in excluded_stdlib and not name.startswith(('_test','__')):
             standard.extend(['--hidden-import',name])
+    extra_hidden = [
+        'holodori', 'holodori.accelerator',
+        'controller', 'controller.kalman_phase', 'controller.phase',
+        'controller.decision', 'controller.fsm_policy', 'controller.policy',
+        'controller.floor', 'controller.landing', 'controller.actor_landing',
+        'controller.speed', 'controller.state', 'controller.unlock',
+        'turner_vfx', 'preflight', 'cuda_driver', 'timing_control', 'score_limit',
+        'ring_diagnostics', 'session_diagnostics', 'diagnostics',
+    ]
+    for name in extra_hidden:
+        standard.extend(['--hidden-import', name])
     models=[]
     for file in (root/'models').iterdir():
         if file.suffix in ('.onnx','.json','.txt') and file.name!='engine-device.json':
             models.extend(['--add-data',str(file)+';models'])
+    extra_data=[]
+    if (repo_root/'LICENSES.md').is_file():
+        extra_data.extend(['--add-data',str(repo_root/'LICENSES.md')+';.'])
     subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--windowed',
-        '--distpath',args.distpath,'--name',args.name,'--hidden-import','win32timezone',
+        '--distpath',args.distpath,'--name',args.name,'--paths',str(repo_root),
+        '--hidden-import','win32timezone',
         '--hidden-import','dxcam','--collect-binaries','onnxruntime',
         '--exclude-module','torch','--exclude-module','tensorrt',
         '--exclude-module','tensorrt_bindings','--exclude-module','tensorrt_libs',
@@ -29,5 +45,5 @@ def main():
         '--icon','assets/jump-rope.ico','--version-file','assets/version_info.txt',
         '--add-data','assets;assets',*models,'--add-data','LICENSE;.',
         '--add-data','NOTICE.md;.','--add-data','third_party;third_party',
-        *standard,'main_ui.py'],cwd=root,check=True)
+        *extra_data,*standard,'main_ui.py'],cwd=root,check=True)
 if __name__=='__main__':main()

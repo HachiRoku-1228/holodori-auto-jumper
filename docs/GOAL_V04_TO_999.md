@@ -20,12 +20,12 @@
 
 ## 二、專案路徑、隔離工具鏈與安全紅線（固定不變）
 
-- **開發工作區（Branch `feature/jump-rope-optimization`）：** `D:\Holodori_JumpingRope\hoppin-rope-opt`
-- **唯讀參考對照（嚴禁修改）：** `D:\Holodori_JumpingRope\Holodori-auto-reference`
-- **實機資料語料庫：** `D:\Holodori_JumpingRope\Holodori-videos`（現有 `65` 份 `diagnostics.json`／`82` 有效局／`6,375` 張 `.jpg` 截圖含 `5,243` 張 `failure-window`／`8` 段 `.mp4` 錄影）
-- **執行期 `.venv`（嚴禁污染！）：** `D:\Holodori_JumpingRope\hoppin-rope-opt\.venv\Scripts\python.exe`（Windows 11 + RTX 4050 Laptop GPU，含 `onnxruntime-directml==1.24.4` 與 `tensorrt`；**嚴禁在 `.venv` 安裝 `torch` 或 `onnxruntime-gpu`**）
-- **獨立訓練環境（V0.4 專用）：** `D:\Holodori_JumpingRope\hoppin-rope-opt\.training-venv`（依 `components/jump_rope/training/requirements.txt` 安裝支援 CUDA 12.x 的 `torch` + `ultralytics` + `onnx`，訓練中間產物一律放在 `training-work/v04/`，兩者皆須保持在 `.gitignore` 中）
-- **Git 執行檔：** `D:\Holodori_JumpingRope\.tools\mingit\cmd\git.exe`
+- **開發工作區（Branch `feature/jump-rope-optimization`）：** `<workspace>/hoppin-rope-opt`
+- **唯讀參考對照（嚴禁修改）：** `<workspace>/Holodori-auto-reference`
+- **實機資料語料庫：** `<videos-dir>`（現有 `65` 份 `diagnostics.json`／`82` 有效局／`6,375` 張 `.jpg` 截圖含 `5,243` 張 `failure-window`／`8` 段 `.mp4` 錄影）
+- **執行期 `.venv`（嚴禁污染！）：** `.venv\Scripts\python.exe`（Windows 11 + RTX 4050 Laptop GPU，含 `onnxruntime-directml==1.24.4` 與 `tensorrt`；**嚴禁在 `.venv` 安裝 `torch` 或 `onnxruntime-gpu`**）
+- **獨立訓練環境（V0.4 專用）：** `.training-venv`（依 `components/jump_rope/training/requirements.txt` 安裝支援 CUDA 12.x 的 `torch` + `ultralytics` + `onnx`，訓練中間產物一律放在 `training-work/v04/`，兩者皆須保持在 `.gitignore` 中）
+- **Git 執行檔：** `<tools>/mingit/cmd/git.exe`
 - **關鍵既有權重與契約檔：**
   - 來源權重：`components/jump_rope/models/rope.pt`（YOLO26n Detect，類別 `0: visible_rope`, `1: player_marker`，`640x640` letterbox，NMS-free 輸出 `[1, 300, 6]`，門檻 `0.15`；注意 `annotations/` 原始標註資料包未隨 repo 發佈）
   - 匯出與轉換工具：`components/jump_rope/training/export_model.py`、`components/jump_rope/tools/prepare_fp16_model.py`、`components/jump_rope/tools/prepare_directml_model.py`、`components/jump_rope/models/directml-graph.json`、`components/jump_rope/training/recipe.json`
@@ -44,7 +44,7 @@
 
 ### Phase 0 — 獨立訓練環境與重度遮擋基準集建置（`training-work/v04/`）
 1. 建立 `.training-venv`（Python 3.13 / `.venv` 同基底或系統支援的 CUDA PyTorch 版本）並安裝 Ultralytics / PyTorch CUDA / `onnx`，實測確認 `torch.cuda.is_available() == True`（NVIDIA RTX 4050）。
-2. 從 `D:\Holodori_JumpingRope\Holodori-videos`（優先涵蓋 `diag_21..diag_26` 與早期代表局）**依完整場次（Session ID）嚴格切分**，預先鎖定 **Held-Out 評估基準集（嚴禁參與任何訓練或調參）**：
+2. 從 `<videos-dir>`（優先涵蓋 `diag_21..diag_26` 與早期代表局）**依完整場次（Session ID）嚴格切分**，預先鎖定 **Held-Out 評估基準集（嚴禁參與任何訓練或調參）**：
    - **重度遮擋困難集（`>= 150–250` 幀）：** 包含 `402850 / 076578 / 635292 / 977770 / 590842 / 222320` 等巨碗遮擋、綠／白濃煙遮擋與 Roboco 深色低對比樣本，以及數段連續失敗視窗序列。
    - **純淨對照集（`>= 150` 幀）：** 正常無遮擋之 Kanade 與 Roboco 各分數段（`floor`、`arc`、`arc_alternate`）。
    - **負樣本集：** 僅有背景／結算／空轉無繩瞬間，檢驗誤報率（FP）。
