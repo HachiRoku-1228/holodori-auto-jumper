@@ -59,3 +59,159 @@ def test_inference_source_contains_no_torch_imports():
         for node in ast.walk(tree):
             if isinstance(node,ast.Import):assert all(x.name.split('.')[0]!='torch' for x in node.names)
             if isinstance(node,ast.ImportFrom):assert not (node.module or '').startswith('torch')
+
+
+def test_cuda_driver_detects_optional_graph_symbols():
+    required = [
+        'cuInit', 'cuDriverGetVersion', 'cuDeviceGetCount', 'cuDeviceGet', 'cuDeviceGetName',
+        'cuDeviceGetAttribute', 'cuDevicePrimaryCtxRetain', 'cuDevicePrimaryCtxRelease_v2',
+        'cuCtxPushCurrent_v2', 'cuCtxPopCurrent_v2', 'cuStreamCreate', 'cuStreamDestroy_v2',
+        'cuStreamSynchronize', 'cuMemAlloc_v2', 'cuMemFree_v2', 'cuMemHostAlloc', 'cuMemFreeHost',
+        'cuMemcpyHtoDAsync_v2', 'cuMemcpyDtoHAsync_v2', 'cuModuleLoadData', 'cuModuleUnload',
+        'cuModuleGetFunction', 'cuLaunchKernel',
+    ]
+    graph_syms = [
+        'cuStreamBeginCapture_v2', 'cuStreamEndCapture', 'cuGraphInstantiateWithFlags',
+        'cuGraphLaunch', 'cuGraphExecDestroy', 'cuGraphDestroy',
+    ]
+
+    class FakeFn:
+        argtypes = None
+        restype = None
+        def __call__(self, *args):
+            if len(args) >= 1 and hasattr(args[0], '_obj'):
+                pass
+            return 0
+
+    class FakeLib:
+        def __init__(self, include_graph=True):
+            for s in required:
+                setattr(self, s, FakeFn())
+            if include_graph:
+                for s in graph_syms:
+                    setattr(self, s, FakeFn())
+            def _get_count(ptr_count):
+                ptr_count._obj.value = 1
+                return 0
+            def _get_attr(ptr_val, attr, _dev):
+                ptr_val._obj.value = 8 if attr == 75 else 9
+                return 0
+            def _ctx_retain(ptr_ctx, _dev):
+                ptr_ctx._obj.value = 123
+                return 0
+            self.cuDeviceGetCount = _get_count
+            self.cuDeviceGetAttribute = _get_attr
+            self.cuDevicePrimaryCtxRetain = _ctx_retain
+
+    d_with = CudaDriver(device=0, library=FakeLib(include_graph=True))
+    assert d_with.has_graph_api is True
+    d_with.close()
+
+    d_without = CudaDriver(device=0, library=FakeLib(include_graph=False))
+    assert d_without.has_graph_api is False
+    d_without.close()
+
+
+def test_rope_detector_cuda_graph_lifecycle_and_fallback():
+    import contextlib
+    import threading
+    from model_runtime import RopeDetector
+
+    def make_fake_detector(*, fail_capture=False):
+        calls = []
+        det = object.__new__(RopeDetector)
+        det._lock = threading.RLock()
+        det.closed = False
+        det._use_cuda_graph = True
+        det._graph_exec = C.c_void_p()
+        det._warmed_once = False
+        det._graph_attempted = False
+        det.cuda_graph_active = False
+        det.cuda_graph_error = None
+        det.size = (384, 640)
+        det.confidence = 0.15
+        det.classes = (0, 1)
+        det.input_name = 'images'
+        det.output_name = 'output0'
+        det.packed_bgr = np.empty((384, 640, 3), np.uint8)
+        det.stream = C.c_void_p(11)
+
+        out_arr = np.zeros((1, 300, 6), dtype=np.float32)
+        out_arr[0, 0] = [100.0, 150.0, 500.0, 200.0, 0.9, 0.0]
+
+        class FakeDriver:
+            has_graph_api = True
+            context = C.c_void_p(22)
+            @contextlib.contextmanager
+            def current(self):
+                yield
+            def call(self, name, *args):
+                calls.append(name)
+                if name == 'cuStreamEndCapture':
+                    args[1]._obj.value = 33
+                elif name == 'cuGraphInstantiateWithFlags':
+                    if fail_capture:
+                        raise RuntimeError('instantiate failed')
+                    args[0]._obj.value = 44
+            def close(self):
+                calls.append('driver_close')
+
+        class FakeContext:
+            def execute_async_v3(self, stream_handle):
+                calls.append('execute_async_v3')
+                return True
+
+        class FakePrep:
+            def launch(self, *_args):
+                calls.append('preprocessor_launch')
+            def close(self):
+                pass
+
+        det.driver = FakeDriver()
+        det.context = FakeContext()
+        det.engine = object()
+        det.trt_runtime = object()
+        det.preprocessor = FakePrep()
+        det.rgb = SimpleNamespace(device=C.c_uint64(1), host=C.c_void_p(2), nbytes=10,
+                                  array=np.empty((384, 640, 3), np.uint8), close=lambda: None)
+        det.buffers = {
+            'images': SimpleNamespace(device=C.c_uint64(3), host=C.c_void_p(4), nbytes=10,
+                                      array=np.empty((1, 3, 384, 640), np.float32), close=lambda: None),
+            'output0': SimpleNamespace(device=C.c_uint64(5), host=C.c_void_p(6), nbytes=10,
+                                       array=out_arr, close=lambda: None),
+        }
+        return det, calls
+
+    frame = np.zeros((540, 960, 3), np.uint8)
+
+    # Normal capture + graph replay + cleanup
+    det, calls = make_fake_detector(fail_capture=False)
+    d1, tm1 = det.observe(frame)
+    assert len(d1) == 1 and det.cuda_graph_active is False and 'execute_async_v3' in calls
+    assert all(isinstance(v, float) for v in tm1.values())
+
+    calls.clear()
+    d2, _ = det.observe(frame)
+    assert len(d2) == 1 and det.cuda_graph_active is True
+    assert 'cuStreamBeginCapture_v2' in calls and 'cuGraphLaunch' in calls
+
+    calls.clear()
+    d3, _ = det.observe(frame)
+    assert len(d3) == 1 and 'cuGraphLaunch' in calls and 'execute_async_v3' not in calls
+
+    calls.clear()
+    det.close()
+    assert 'cuGraphExecDestroy' in calls and det.cuda_graph_active is False
+
+    # Capture failure falls back cleanly to eager path
+    det_fb, calls_fb = make_fake_detector(fail_capture=True)
+    det_fb.observe(frame)
+    calls_fb.clear()
+    d2_fb, _ = det_fb.observe(frame)
+    assert len(d2_fb) == 1 and det_fb.cuda_graph_active is False
+    assert 'instantiate failed' in (det_fb.cuda_graph_error or '')
+    assert 'cuGraphDestroy' in calls_fb and 'execute_async_v3' in calls_fb and 'cuGraphLaunch' not in calls_fb
+    calls_fb.clear()
+    det_fb.observe(frame)
+    assert 'execute_async_v3' in calls_fb and 'cuStreamBeginCapture_v2' not in calls_fb
+    det_fb.close()

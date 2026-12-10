@@ -67,6 +67,17 @@ class CudaDriver:
           'cuLaunchKernel':[ptr,C.c_uint,C.c_uint,C.c_uint,C.c_uint,C.c_uint,C.c_uint,C.c_uint,ptr,C.POINTER(ptr),ptr]}
         for name,args in signatures.items():
             fn=getattr(self.lib,name);fn.argtypes=args;fn.restype=C.c_int
+        graph_signatures={
+          'cuStreamBeginCapture_v2':[ptr,C.c_int],
+          'cuStreamEndCapture':[ptr,C.POINTER(ptr)],
+          'cuGraphInstantiateWithFlags':[C.POINTER(ptr),ptr,C.c_uint64],
+          'cuGraphLaunch':[ptr,ptr],
+          'cuGraphExecDestroy':[ptr],
+          'cuGraphDestroy':[ptr]}
+        for name,args in graph_signatures.items():
+            fn=getattr(self.lib,name,None)
+            if fn is not None:fn.argtypes=args;fn.restype=C.c_int
+        self.has_graph_api=all(getattr(self.lib,name,None) is not None for name in graph_signatures)
         try:
             # Honor the explicit disabled-CUDA mask without changing DML selection.
             mask=os.environ.get('CUDA_VISIBLE_DEVICES')

@@ -85,6 +85,7 @@ class FullFrameDetector:
         if backend not in ('auto','directml','gpu'):raise ValueError('Only TensorRT or DirectML GPU inference is supported')
         self.fallback_reason=None
         self.runtime=None
+        self.cuda_graph_active=False
         self._diagnostics=diagnostics
         self.warmup_diagnostics=[]
         if stopped():raise InterruptedError('Model preparation stopped')
@@ -124,6 +125,11 @@ class FullFrameDetector:
                 raise
         self.backend=self.runtime.backend
         LOG.info('辨識後端：%s',self.backend)
+        if self.backend.startswith('tensorrt'):
+            self.cuda_graph_active=bool(getattr(self.runtime,'cuda_graph_active',False))
+            graph_reason=getattr(self.runtime,'cuda_graph_error',None) or 'off'
+            LOG.info('TensorRT CUDA Graph: %s',
+                'enabled' if self.cuda_graph_active else f'disabled ({graph_reason})')
         if hasattr(self.runtime,'adapter'):LOG.info('DirectML 顯示卡：%s',self.runtime.adapter['name'])
 
     def _discard_gpu_runtime(self):

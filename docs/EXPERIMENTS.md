@@ -233,3 +233,15 @@ Run via `tools/replay_ab.py --policies baseline v02 --workers 8`:
 | **`v02` (V0.5 default)** | 144 | **0** | **0** | **0** | **40 (-63.0%)** | **69 (-98.4%)** | **4944** | **99.46%–100.0% / 87.6%** | **2.27ms** |
 
   - `diag_37..38` summary: `wipes: 7 -> 6`, `floor_tp: 530 -> 6 (-98.9%)`; full-round replay held `6/8` `arc bw` early fails (`291109 F1/F3`, `253306 F3`, `495048 F1/F2`, `440190 F1`) and delayed `361627 F1` / `291109 F2` by `+34–35 ms`. Verification suite: `pytest -q -m "not gui"` (`326 passed, 2 skipped, 32 deselected in 14.37s`), `--check-jump-model-only --backend directml` (`passed: true, onnx-directml, torch_imported: false`), and `--backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`).
+
+## 14. V0.5.1 CUDA Graph Single-Submission + Auto E2E Latency Compensation
+- **Phase C.7 Initial `diag_39` Diagnostic Findings (2 Kanade rounds, eager `384×640` TRT):**
+  - Round 1 (`20261210-094257-200329`): **`999 (end_h=2)`**, `43,338` obs, `fps=52.75`, `rdet=99.36%`, `mdet=99.99%`, `inf50/95=6.48/10.85 ms`, `mod50/95=7.95/12.66 ms`, `ctrl50=3.37 ms`, `e2e50/95=13.57/19.98 ms`, `>50 ms = 4`.
+  - Round 2 (`20261210-100328-596851`): **`286` (`end_h=1`)**, `13,938` obs, `fps=53.90`, `rdet=99.57%`, `mdet=99.95%`, `inf50/95=6.27/9.49 ms`, `mod50/95=7.70/11.28 ms`, `ctrl50=3.16 ms`, `e2e50/95=13.07/18.77 ms`, `>50 ms = 1`.
+  - **`v05_arc_bw_brake_hold`:** `21/21 (100%)` survival (`16 + 5` triggers, `0` failures within `1.5 s`). Live WDDM contention between Unity DirectX and eager TensorRT CUDA submissions motivated CUDA Graph single-launch packaging.
+- **Real RTX 4050 `RopeDetector` CUDA Graph A/B (`384×640` cached engine, 200 iters, 2 distinct frames):**
+  - `Eager (use_cuda_graph=False, active=False)`: `inf P50/P95/P99 = 3.508 / 5.800 / 6.514 ms`, `total P50/P95/P99 = 4.463 / 6.786 / 7.669 ms`
+  - `Graph (use_cuda_graph=True, active=True)`: **`inf P50/P95/P99 = 1.378 / 2.221 / 2.493 ms` (`-60.7%` P50, `-61.7%` P95/P99)**, **`total P50/P95/P99 = 2.398 / 3.315 / 3.677 ms` (`-46.3%` P50, `-51.1%` P95)**, **`max_diff = 0.0`**.
+- **Auto E2E Latency Compensation Verification (`AutoLatencyCompensator`):**
+  - Compensates `(med_ctrl - 2.8) + 0.5 * (med_dt - 18.0) + capture_bias_ms` (`dxgi=0.0`, `mss/screen/printwindow=+6.0 ms`; `±1.5 ms` deadband, `[-8.0, +20.0] ms` clamp, `alpha=0.15`), avoiding double-counting `model_ms` already handled by `now_ns - stamp`.
+  - Unit tests (`tests/test_cuda_driver.py` + `tests/test_auto_latency.py`): **`336 passed, 2 skipped, 32 deselected in 18.65s`**; `--check-jump-model-only --backend gpu` and `--backend directml` both **`passed: true, torch_imported: false`**.

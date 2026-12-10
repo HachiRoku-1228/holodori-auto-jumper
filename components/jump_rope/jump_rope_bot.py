@@ -7,7 +7,7 @@ import win32api,win32con,win32gui
 from window_control import BotConfig,WindowController,GameNotFoundError
 from vision import GameCapture,StartupScreen,StartupNavigator,NoFreshFrameError,RecoveredFrameGap,FocusLostError
 from shared_gate import EventRoundGate
-from timing_control import control_config
+from timing_control import AutoLatencyCompensator,control_config
 from controller.policy import ArcCarryPolicy
 from controller.fsm_policy import OptimizedJumpPolicy
 from input_timer import TimedPulse,InputRejected
@@ -32,12 +32,21 @@ def visible_hearts(crop):
     inactive=[int(np.mean(cv2.inRange(hsv[15:29,x-5:x+6],(108,55,30),(140,190,135))>0)>.55) for x in (27,52,76)]
     return sum(active) if all(a or b for a,b in zip(active,inactive)) else None
 
+def _snapshot_base_leads(control):
+    cfg = getattr(control, 'config', None)
+    if not isinstance(cfg, dict):
+        return {}
+    return {k: float(cfg[k]) for k in ('floor_lead_ms', 'arc_lead_ms', 'lead_ms') if k in cfg}
+
+
 class JumpRopeBot(WindowController):
     def __init__(self,config=None,*,detector=None,pulse_factory=TimedPulse,score_notify=lambda _score:None,
                  diagnostic_session=None,diagnostic_round=1,**kwargs):
         super().__init__(config,**kwargs)
         self.detector=detector;self.control=_build_policy(
             self.config.timing_position,backend=getattr(detector,'backend',None))
+        self.latency_compensator=AutoLatencyCompensator(capture_backend=self.config.capture_backend)
+        self._base_leads=_snapshot_base_leads(self.control)
         self.vfx_detector=TurnerVfxDetector()
         self.pulse_factory=pulse_factory;self.pulse=None
         self.gate_type=type('SessionGate',(EventRoundGate,),{})
@@ -53,6 +62,7 @@ class JumpRopeBot(WindowController):
     def reset_evidence(self,reason):
         if self.pulse:self.pulse.reset(reason)
         if hasattr(self,'vfx_detector') and self.vfx_detector:self.vfx_detector.reset()
+        if hasattr(self,'latency_compensator') and self.latency_compensator:self.latency_compensator.clear_timestamp()
         if reason=='heart_loss':self.control.mark_loss(time.perf_counter_ns())
         elif reason in ('capture_recovered','no_fresh_frame'):self.control.invalidate_observation()
         else:self.control.reset()
@@ -103,10 +113,12 @@ class JumpRopeBot(WindowController):
                 self.detector=FullFrameDetector(stopped=self._stopped)
                 self.control=_build_policy(
                     self.config.timing_position,backend=self.detector.backend)
+                self._base_leads=_snapshot_base_leads(self.control)
             if self._stopped():return
             self.gate_type.reset_cache();gate=self.gate_type();screen=StartupScreen();navigator=StartupNavigator(screen)
             self.focus_recovery.note('capture_initialization_begin',target_hwnd=self._hwnd)
             capture=GameCapture(self._hwnd,backend=self.config.capture_backend,stop_requested=self._stopped)
+            self.latency_compensator.set_capture_backend(getattr(capture,'active_backend',self.config.capture_backend))
             if self.config.diagnostics_enabled:
                 camera=getattr(getattr(capture,'impl',None),'camera',None)
                 details={key:getattr(camera,key,None) for key in ('width','height','device_idx','output_idx')}
@@ -129,6 +141,7 @@ class JumpRopeBot(WindowController):
                 if self._capture_restart:
                     capture.close()
                     capture=GameCapture(self._hwnd,backend=self.config.capture_backend,stop_requested=self._stopped)
+                    self.latency_compensator.set_capture_backend(getattr(capture,'active_backend',self.config.capture_backend))
                     self._capture_restart=False
                     self.focus_recovery.note('capture_reinitialized_after_focus')
                     continue
@@ -206,6 +219,11 @@ class JumpRopeBot(WindowController):
                 if hasattr(self.control,'set_turner_vfx'):self.control.set_turner_vfx(vfx)
                 decision=self.control.observe(prediction,stamp,frame.shape[:2],now_ns=time.perf_counter_ns())
                 controlled=time.perf_counter_ns();rope_seen=rope_seen or prediction.rope_xyxy is not None;sent=False
+                ctrl_ms=(controlled-inferred)/1e6
+                auto_offset_ms=self.latency_compensator.observe(stamp,ctrl_ms,allow_update=not decision.jump)
+                ctrl_cfg=getattr(self.control,'config',None)
+                if isinstance(ctrl_cfg,dict) and self._base_leads:
+                    self.latency_compensator.apply_to_config(ctrl_cfg,self._base_leads)
                 if decision.jump:
                     self.candidate_count+=1;sent=self.tap_jump(frame,decision,stamp)
                     if sent:self.tap_count+=1
@@ -221,7 +239,8 @@ class JumpRopeBot(WindowController):
                             model_timings_ms=getattr(prediction,'timings_ms',{}),
                             confirmed_score=self.confirmed_score,score_limit=self.config.score_limit,
                             rope_xyxy=scaled(prediction.rope_xyxy),marker_xyxy=scaled(prediction.marker_xyxy),
-                            model_ms=(inferred-model_start)/1e6,control_ms=(controlled-inferred)/1e6,
+                            model_ms=(inferred-model_start)/1e6,control_ms=ctrl_ms,
+                            auto_latency_offset_ms=round(auto_offset_ms,3),
                             capture_return_to_decision_ms=(controlled-stamp)/1e6))
                 timings.append((time.perf_counter_ns()-iteration)/1e6)
                 remaining=1/self.config.target_fps-(time.perf_counter_ns()-iteration)/1e9

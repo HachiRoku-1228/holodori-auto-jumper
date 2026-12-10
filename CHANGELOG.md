@@ -2,7 +2,18 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.5 (Lossless Rectangular `384×640` Perception [-40% FLOPs] + `v05_arc_bw_brake_hold` — Following Phase C.6 First Roboco `999`)
+### V0.5.1 (TensorRT CUDA Graph Single-Submission Pipeline + Auto E2E Latency Compensation)
+- **Phase C.7 Initial 2-Round Check (`diag_39_kanade_V0.5_PC7_six round` R1–R2, `384×640` eager TRT):**
+  - Hit **`999 (endH=2)`** (`20261210-094257-200329`, `fps=52.75`, `rdet=99.36%`) and `286` (`20261210-100328-596851`, `fps=53.90`, `rdet=99.57%`), with `v05_arc_bw_brake_hold` surviving **`21/21 (100%)`** (`16 + 5` events, `near_fail=0`). Live telemetry revealed Windows WDDM DirectX ↔ CUDA context-switching kept live `inf P50 = 6.27–6.48 ms` and Task Manager `3D` busy at `~90%` despite `-39.6%` FLOPs.
+- **TensorRT CUDA Graph Single-Submission Pipeline (`components/jump_rope/cuda_driver.py`, `model_runtime.py`, `detector.py`):**
+  - Bound optional driver symbols (`cuStreamBeginCapture_v2`, `cuStreamEndCapture`, `cuGraphInstantiateWithFlags`, `cuGraphLaunch`, `cuGraphExecDestroy`, `cuGraphDestroy`) in `CudaDriver` (`has_graph_api`).
+  - Added `RopeDetector._capture_graph()` (`JUMPROPE_CUDA_GRAPH`, default ON) capturing `HtoD -> rgb_to_chw -> execute_async_v3 -> DtoH` into a single `cuGraphLaunch` per frame after 1 eager warmup pass (`CU_STREAM_CAPTURE_MODE_RELAXED = 2`), with automatic eager fallback on error and clean `cuGraphExecDestroy` in `close()`. Zero ONNX/TensorRT engine changes (instant cache reuse).
+  - Real RTX 4050 `RopeDetector` A/B benchmark (`384×640`, 200 iters): `inf P50/P95/P99` dropped **`3.508 / 5.800 / 6.514 ms -> 1.378 / 2.221 / 2.493 ms` (`-60.7%` P50, `-61.7%` P95/P99)**, `total P50/P95/P99` **`4.463 / 6.786 / 7.669 ms -> 2.398 / 3.315 / 3.677 ms` (`-46.3%` P50, `-51.1%` P95)**, with bit-exact parity (`max_diff = 0.0` across distinct frames).
+- **Auto E2E Latency Compensation (`components/jump_rope/timing_control.py`, `jump_rope_bot.py`):**
+  - Added `AutoLatencyCompensator` (`JUMPROPE_AUTO_LATENCY`, default ON) adapting `floor_lead_ms` / `arc_lead_ms` / `lead_ms` strictly for components not already subtracted by `now_ns - stamp` (`(med_ctrl - 2.8) + 0.5 * (med_dt - 18.0) + capture_bias_ms` where `dxgi=0.0`, `mss/screen/printwindow=+6.0 ms`; `±1.5 ms` deadband, `alpha=0.15`, clamped to `[-8.0, +20.0] ms`), logging `auto_latency_offset_ms` in session telemetry while preserving user timing slider offsets and ignoring pause gaps (`clear_timestamp()`).
+- **Verification:** Added 2 CUDA Graph lifecycle/fallback tests in `tests/test_cuda_driver.py` and 8 tests in `tests/test_auto_latency.py` (**`336 passed, 2 skipped, 32 deselected in 18.65s`**); verified `--check-jump-model-only --backend gpu` (`passed: true, tensorrt-fp16, torch_imported: false`) and `--backend directml` (`passed: true, onnx-directml, torch_imported: false`).
+
+### V0.5 (`caebbc7` — Lossless Rectangular `384×640` Perception [-40% FLOPs] + `v05_arc_bw_brake_hold` — Following Phase C.6 First Roboco `999`)
 - **Phase C.6 V0.4.5 Live Benchmark (`diag_37..38`, 10 valid rounds):**
   - Kanade (`diag_37`, `n=6`): `634, 999, 366, 999 (endH=2), 303, 982` (`mean=713.83, med=808.0, 50%>=982, 33.3% 999`); Roboco (`diag_38`, `n=4`): `412, 999, 281, 947` (**First ever Roboco `999`-cap hit**, `mean=659.75, med=679.5, 50%>=947`). Decomposed the `29` heart losses into `8/29` `arc` `blue_wind`-ending top-of-arc brakes and `5/29` `>50 ms` host/GPU frame stalls under `~90%` combined GPU load (`640×640` square letterbox wasting `43.75%` gray padding on 16:9 frames).
 - **Lossless Rectangular `384×640` Runtime & `CandB_384_rect` Model (`components/jump_rope/model_runtime.py`, `models/rope.*`, `tools/prepare_directml_model.py`):**

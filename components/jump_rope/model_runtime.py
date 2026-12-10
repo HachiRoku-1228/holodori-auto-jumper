@@ -1,5 +1,7 @@
 """A single visual detector; no controller, screenshot or desktop side effects."""
+import ctypes as C
 from dataclasses import dataclass
+import os
 import time
 import cv2
 import numpy as np
@@ -131,8 +133,7 @@ class DirectMLRopeDetector:
 
 class RopeDetector:
     backend = 'tensorrt-fp16'
-    def __init__(self,weights,*,device='cuda:0',size=None,threads=2,confidence=.15,classes=(0,1),fast_preprocess=True,precision='fp16'):
-        import ctypes as C
+    def __init__(self,weights,*,device='cuda:0',size=None,threads=2,confidence=.15,classes=(0,1),fast_preprocess=True,precision='fp16',use_cuda_graph=None):
         import threading
         from pathlib import Path
         from cuda_driver import CudaDriver,Buffer,PackedPreprocessor
@@ -140,9 +141,14 @@ class RopeDetector:
             raise ValueError('Expected TensorRT engine and packed GPU preprocessing')
         if precision not in ('fp16','fp32'):raise ValueError('Unsupported precision')
         if not str(device).startswith('cuda:'):raise ValueError('CUDA device must be explicit')
+        if use_cuda_graph is None:
+            use_cuda_graph=os.environ.get('JUMPROPE_CUDA_GRAPH','1').strip().lower() not in ('0','false','off','no')
         self.driver=None;self.buffers={};self.rgb=None;self.preprocessor=None
         self.stream=C.c_void_p();self.context=self.engine=self.trt_runtime=None
         self._lock=threading.RLock();self.closed=False
+        self._use_cuda_graph=bool(use_cuda_graph);self._graph_exec=C.c_void_p()
+        self._warmed_once=False;self._graph_attempted=False
+        self.cuda_graph_active=False;self.cuda_graph_error=None
         self.confidence,self.classes=confidence,tuple(classes)
         self.precision=precision;self.backend='tensorrt-'+precision
         try:
@@ -185,18 +191,58 @@ class RopeDetector:
         except BaseException:
             self.close();raise
 
+    def _capture_graph(self):
+        """Capture HtoD + CUDA preprocess + TensorRT + DtoH into a single reusable CUDA Graph."""
+        self._graph_attempted=True
+        capturing=False;graph=C.c_void_p();graph_exec=C.c_void_p()
+        try:
+            self.driver.call('cuStreamBeginCapture_v2',self.stream,2)
+            capturing=True
+            self.driver.call('cuMemcpyHtoDAsync_v2',self.rgb.device,self.rgb.host,self.rgb.nbytes,self.stream)
+            self.preprocessor.launch(self.rgb.device.value,self.buffers[self.input_name].device.value,self.size[0]*self.size[1],self.stream)
+            if not self.context.execute_async_v3(stream_handle=self.stream.value):
+                raise RuntimeError('TensorRT execution failed during CUDA Graph capture')
+            target=self.buffers[self.output_name]
+            self.driver.call('cuMemcpyDtoHAsync_v2',target.host,target.device,target.nbytes,self.stream)
+            self.driver.call('cuStreamEndCapture',self.stream,C.byref(graph))
+            capturing=False
+            self.driver.call('cuGraphInstantiateWithFlags',C.byref(graph_exec),graph,0)
+            self.driver.call('cuGraphDestroy',graph);graph=C.c_void_p()
+            self._graph_exec=graph_exec;self.cuda_graph_active=True;self.cuda_graph_error=None
+        except Exception as error:
+            if capturing:
+                try:self.driver.call('cuStreamEndCapture',self.stream,C.byref(graph))
+                except Exception:pass
+            if graph.value:
+                try:self.driver.call('cuGraphDestroy',graph)
+                except Exception:pass
+            if graph_exec.value:
+                try:self.driver.call('cuGraphExecDestroy',graph_exec)
+                except Exception:pass
+            self._graph_exec=C.c_void_p();self.cuda_graph_active=False
+            self.cuda_graph_error=f'{type(error).__name__}: {error}'
+
     def observe(self,frame,*,already_cropped=True):
         start=time.perf_counter_ns()
         with self._lock,self.driver.current():
             if self.closed:raise RuntimeError('TensorRT runtime is closed')
             transform=packed_letterbox_into(frame,self.size,self.packed_bgr,self.rgb.array)
-            self.driver.call('cuMemcpyHtoDAsync_v2',self.rgb.device,self.rgb.host,self.rgb.nbytes,self.stream)
-            self.preprocessor.launch(self.rgb.device.value,self.buffers[self.input_name].device.value,self.size[0]*self.size[1],self.stream)
-            ready=time.perf_counter_ns()
-            if not self.context.execute_async_v3(stream_handle=self.stream.value):raise RuntimeError('TensorRT execution failed')
+            if (self._use_cuda_graph and self._warmed_once and not self._graph_attempted
+                    and getattr(self.driver,'has_graph_api',False)):
+                self._capture_graph()
             target=self.buffers[self.output_name]
-            self.driver.call('cuMemcpyDtoHAsync_v2',target.host,target.device,target.nbytes,self.stream)
-            self.driver.call('cuStreamSynchronize',self.stream)
+            if self.cuda_graph_active:
+                ready=time.perf_counter_ns()
+                self.driver.call('cuGraphLaunch',self._graph_exec,self.stream)
+                self.driver.call('cuStreamSynchronize',self.stream)
+            else:
+                self.driver.call('cuMemcpyHtoDAsync_v2',self.rgb.device,self.rgb.host,self.rgb.nbytes,self.stream)
+                self.preprocessor.launch(self.rgb.device.value,self.buffers[self.input_name].device.value,self.size[0]*self.size[1],self.stream)
+                ready=time.perf_counter_ns()
+                if not self.context.execute_async_v3(stream_handle=self.stream.value):raise RuntimeError('TensorRT execution failed')
+                self.driver.call('cuMemcpyDtoHAsync_v2',target.host,target.device,target.nbytes,self.stream)
+                self.driver.call('cuStreamSynchronize',self.stream)
+                self._warmed_once=True
             output=target.array.copy();self.last_raw_output=output
         inferred=time.perf_counter_ns()
         detections=decode_e2e(output,transform,self.confidence,self.classes);end=time.perf_counter_ns()
@@ -212,6 +258,10 @@ class RopeDetector:
                     if self.stream.value:
                         try:self.driver.call('cuStreamSynchronize',self.stream)
                         except Exception as error:first=error
+                    if self._graph_exec.value:
+                        try:self.driver.call('cuGraphExecDestroy',self._graph_exec)
+                        except Exception as error:first=first or error
+                        self._graph_exec=C.c_void_p();self.cuda_graph_active=False
                     self.context=self.engine=self.trt_runtime=None
                     for resource in [self.preprocessor,self.rgb,*self.buffers.values()]:
                         if resource is not None:
@@ -221,7 +271,6 @@ class RopeDetector:
                     if self.stream.value:
                         try:self.driver.call('cuStreamDestroy_v2',self.stream)
                         except Exception as error:first=first or error
-                        import ctypes as C
                         self.stream=C.c_void_p()
                 try:self.driver.close()
                 except Exception as error:first=first or error
