@@ -38,6 +38,8 @@ class SessionConfig:
     diagnostics: bool = False
     timing_position: float = DEFAULT_TIMING_POSITION
     score_limit: int | None = None
+    backend: str = 'auto'
+    auto_latency: bool = True
 
     def validate(self):
         if type(self.rounds) is not int or not 1 <= self.rounds <= 999:
@@ -46,6 +48,10 @@ class SessionConfig:
         validate_timing_position(self.timing_position)
         if self.score_limit is not None and (type(self.score_limit) is not int or not 1<=self.score_limit<=999):
             raise ValueError('Score limit must be an integer from 1 to 999 or None')
+        if self.backend not in ('auto', 'gpu', 'directml'):
+            raise ValueError('Backend must be auto, gpu, or directml')
+        if type(self.auto_latency) is not bool:
+            raise ValueError('auto_latency must be a boolean')
 
 
 class BatchSession:
@@ -83,6 +89,11 @@ class BatchSession:
     def inputs(self):
         with self._count_lock:
             return self.completed_inputs + (self.current_bot.tap_count if self.current_bot else 0)
+
+    @property
+    def live_stats(self):
+        bot = self.current_bot
+        return dict(getattr(bot, 'live_stats', {}) or {}) if bot is not None else {}
 
     def _stopped(self):
         pressed = lambda key: bool(self._get_key_state(key) & 0x8000)
@@ -132,10 +143,16 @@ class BatchSession:
             if self._bot_factory is JumpRopeBot:
                 from detector import FullFrameDetector
                 LOG.info('正在準備辨識模型')
+                self.notify('model_loading', self.config.backend)
                 self.focus_recovery.note('model_initialization_begin')
                 detector = FullFrameDetector(stopped=self._stopped,
+                    backend=self.config.backend,
                     **({'diagnostics':self.diagnostics.event} if self.diagnostics else {}))
                 self.focus_recovery.note('model_initialization_ready',backend=detector.backend)
+                self.notify('runtime_info', {
+                    'backend': detector.backend,
+                    'cuda_graph': bool(getattr(detector, 'cuda_graph_active', False)),
+                })
                 if self.diagnostics:
                     from hardware_diagnostics import loaded_runtime
                     from timing_control import control_config
@@ -161,6 +178,7 @@ class BatchSession:
                     key_down_time=.025, diagnostics_enabled=self.config.diagnostics,
                     timing_position=self.config.timing_position,
                     score_limit=self.config.score_limit,
+                    auto_latency=self.config.auto_latency,
                     round_timeout=900,
                     result_postroll=3 if self.config.rounds > 1 else 1), stop_requested=self._stopped,
                     **({'detector':detector,'score_notify':lambda score:self.notify('score_limit',score),

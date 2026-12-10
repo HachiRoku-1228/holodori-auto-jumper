@@ -27,9 +27,12 @@ class BotConfig:
     defer_record_resize: bool = False
     timing_position: float = DEFAULT_TIMING_POSITION
     score_limit: int | None = None
+    auto_latency: bool = True
 
     def validate(self) -> None:
         validate_timing_position(self.timing_position)
+        if type(self.auto_latency) is not bool:
+            raise ValueError('auto_latency must be a boolean')
         if self.score_limit is not None and (type(self.score_limit) is not int or not 1<=self.score_limit<=999):
             raise ValueError('Score limit must be an integer from 1 to 999 or None')
         if not 0.001 <= self.key_down_time <= 0.05:

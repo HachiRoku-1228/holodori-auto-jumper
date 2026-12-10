@@ -185,3 +185,17 @@ Across 10 uninterrupted Phase B V0.1 live rounds (Kanade n=6: `145–409`, Best 
   2. **`5/29 (17.2%)` Host GPU/Frame Stalls (`>50 ms`, up to `173 ms`) Under `640×640` GPU Contention (`3/17` Kanade + `2/12` Roboco):**
      - Live 16:9 captures (`960×540`) scaled to width `640` have active height `360 px`; square `640×640` letterboxing padded `280 px` (`43.75%`) of pure gray empty bars, driving combined game + TRT-FP16 GPU load to `~90%` and triggering `50.2–54.2 FPS` drops and `80–181 ms` frame stalls.
      - **V0.5 Lossless Rectangular `384×640` Model & Runtime (`CandB_384_rect`, `-39.6%` FLOPs `5.3 -> 3.2 GFLOPs`):** 10-epoch `rect=True` fine-tune of V0.4 `rope.pt` (`val mAP50=0.995, mAP50-95=0.954, visible_rope mAP50-95=0.963`) + stride-32 rectangular `(in_h, in_w)` runtime (`model_runtime.py`). Beats square V0.4 across all 4 held-out gates (`diag_25..26`): `HARD_17` `16/17 -> 17/17` (`miss_or_shrunk 4 -> 1`, `IoU 0.6595 -> 0.7725`), `990` JPGs `849/956 -> 976` & DML `P50 12.07 -> 7.52 ms (-37.7%)`, `CLEAN_260` `100%/100%`, TRT FP16 total `P50 4.694 -> 4.000 ms (-14.8%)`, and `diag_26` failure-window misses `6 -> 1 (-83.3%)`.
+
+## 19. Phase C.7 V0.5.1 Official 10-Round Live Benchmark (`800.50` Mean / `868.0` Med / `50% 999`)
+- **Live Outcome (`diag_39` Kanade `n=6` + `diag_40` Roboco `n=4`, RTX 4050 Laptop `tensorrt-fp16 + CUDA Graph`, timing `0`):**
+  - **Kanade (`diag_39`, `n=6`):** `712, 276, 999, 999 (endH=2), 999, 737` (`min=276, med=868.0, mean=787.00, max=999, std=284.28`, `83.3% >= 712`, **`50.0% 999`**).
+  - **Roboco (`diag_40`, `n=4`):** `621, 999 (endH=2), 664, 999 (endH=2)` (**New Roboco Mean PB `820.75`** [`+107.75` vs `713.00`], `med=831.5`, `std=206.57`, **`100% >= 621`**, **`50.0% 999`**).
+  - **Combined (`n=10`):** **`mean = 800.50`**, **`med = 868.0`**, `std = 243.77`, **`90.0% >= 621`**, **`50.0% 999` (3/5 with 2 hearts remaining)**.
+  - **Runtime & Hardware Contention Eliminated:** Live `inf P50` dropped `-33%` (`6.3–6.5 -> 4.20–4.41 ms`), `model P50 = 5.43–5.66 ms`, `e2e P50 = 11.41–11.85 ms`, capture FPS hit **`55.19–55.58 FPS`**, frame stalls `dt > 33 ms` dropped `-88.9%` (`153 -> 17` across 10 rounds; 2 rounds had `0` gaps `>33 ms`), **`0 / 22` GPU stall failures**, `rdet = 99.25%–99.67%`, `v05_arc_bw_brake_hold` survived **`81 / 81 (100.0%)`**, and `auto_latency_offset_ms P50 = 0.000 ms` across all 10 rounds.
+- **Residual `22` True Heart Losses Across 10 Rounds (No Dominant Failure Cluster):**
+  - `7/22`: HMM `NO_CLICK` stalls (`repair_window_not_supported` / `mode_ambiguous` during heavy bowl+smoke occlusion or mode switches).
+  - `4/22`: `arc` distant/red-fire deceleration early lands (`kt = 397–479 ms` while `ec = 104–166 ms`: `906815 F1`, `188381 F1`, `740987 F3`, `178984 F1`).
+  - `4/22`: `floor` `red_fire` deceleration edge misses below `100 ms` high-jump thresholds (`120021 F1` `f=0.76 < 0.78`, `120021 F2` `rs < 0.22`, `062581 F1`, `342602 F2`).
+  - `2/22`: `v02_kalman_mode_flip_rescue` high-`ec` (260–298 ms)` early lands (`389982 F3`, `062581 F2`).
+  - `5/22`: Isolated edge cases (`2x` 1-frame `whip`, `1x` heavy triple-bowl smoke `120021 F3`, `1x f=1.98` turbo `blue_wind` brake `740987 F2`, `1x` mid-flight `floor` switch `389982 F1`).
+  - **Engineering Decision:** Controller locked at V0.5.1 (`800.5` mean / `868` med / `50% 999` / `0` GPU stall deaths) to prevent overfitting dispersed long-tail boundaries; focus shifted to UI/UX & cross-machine portability (V0.6).

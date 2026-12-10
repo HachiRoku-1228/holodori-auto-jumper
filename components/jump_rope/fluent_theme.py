@@ -144,6 +144,10 @@ class FluentTheme:
         s.configure('Card.TLabel', background=SURFACE)
         s.configure('CardMuted.TLabel', background=SURFACE, foreground=MUTED)
         s.configure('Count.TLabel', background=SURFACE, font=('Segoe UI', 20, 'bold'))
+        s.configure('Telemetry.TLabel', background=SURFACE, foreground=MUTED, font=('Segoe UI', -round(9*px(96)/72)))
+        s.configure('Ok.TLabel', background=SURFACE, foreground='#107C10')
+        s.configure('Warn.TLabel', background=SURFACE, foreground='#8A6800')
+        s.configure('Err.TLabel', background=SURFACE, foreground='#C42B1C')
         for name, fill, border, radius, background in (
             ('Card', SURFACE, CARD_BORDER, 8, BG),
             ('Field', SURFACE, BORDER, 4, SURFACE),
@@ -156,9 +160,11 @@ class FluentTheme:
         self.button('Primary', ACCENT, HOVER, PRESSED, INK, content_padding=1)
         self.button('Secondary', SURFACE, '#F5F5F5', '#EBEBEB', TEXT, BORDER, content_padding=1)
         self.button('Info', BG, '#EBEBEB', '#E0E0E0', MUTED, content_padding=1)
+        self.button('Pill', SURFACE, '#EBEBEB', '#E0E0E0', TEXT, BORDER, content_padding=1)
         self.button('Dialog', ACCENT, HOVER, PRESSED, INK, content_padding=1)
         s.configure('Dialog.TButton',font=('Segoe UI',-round(10*px(96)/72)),padding=(px(12),px(10)))
         s.configure('Info.TButton', padding=px(3))
+        s.configure('Pill.TButton', font=('Segoe UI',-round(9*px(96)/72)), padding=(px(8), px(3)))
         self.play_icons = self.action_icons('play', INK)
         self.stop_icons = self.action_icons('stop', TEXT)
         self.help_icon = self.icon('help', MUTED)

@@ -22,6 +22,7 @@ from app_locale import LANGUAGES, text
 from app_settings import captured_hotkey, parse_stop_hotkey
 from global_hotkey import GlobalHotkey
 from batch_session import APP_VERSION, BatchSession, SessionConfig, diagnostic_base
+from preflight import is_tensorrt_cached, run_preflight
 from timing_control import DEFAULT_TIMING_POSITION
 
 PROJECT_URL = 'https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto'
@@ -90,6 +91,15 @@ class JumpRopeApp:
         self.start_shortcut_display = tk.StringVar(root, value='F8')
         self.diagnostics = tk.BooleanVar(root, value=False)
         self.timing = tk.DoubleVar(root, value=DEFAULT_TIMING_POSITION)
+        self.backend_key = 'auto'
+        self.backend_display = tk.StringVar(root, value='')
+        self.auto_latency = tk.BooleanVar(root, value=True)
+        self._runtime_backend = None
+        self._runtime_cuda_graph = False
+        try:
+            self._trt_cached = is_tensorrt_cached()
+        except Exception:
+            self._trt_cached = False
         self._build()
         self.apply_language()
         self.hotkey = GlobalHotkey(lambda:self.messages.put(('start_hotkey', self._hotkey_generation)),
@@ -130,7 +140,7 @@ class JumpRopeApp:
         self.root.bind('<MouseWheel>',self._scroll_page,add='+')
         self.root.bind('<FocusIn>',self._focus_visible,add='+')
         main.columnconfigure(0, weight=1)
-        main.rowconfigure(8, weight=1, minsize=self.px(80))
+        main.rowconfigure(8, weight=1, minsize=self.px(56))
         def label(name, row, style='TLabel', pady=0):
             widget = ttk.Label(main, style=style, wraplength=self.px(570), justify='left')
             widget.grid(row=row, column=0, sticky='ew', pady=pady)
@@ -156,23 +166,25 @@ class JumpRopeApp:
         self.counter.grid(row=0,column=0,sticky='ew')
         self.inputs_label = ttk.Label(self.summary,style='CardMuted.TLabel')
         self.inputs_label.grid(row=1,column=0,sticky='ew',pady=(self.px(4),0))
+        self.telemetry_label = ttk.Label(self.summary,style='Telemetry.TLabel',justify='left')
+        self.telemetry_label.grid(row=2,column=0,sticky='ew',pady=(self.px(3),0))
         form = self.form = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
         form.columnconfigure(1,weight=1)
         self.form_labels = []
         for row,name in ((0,'language_label'),(1,'rounds_label'),(2,'score_label'),(3,'timing_label'),
-                         (4,'start_shortcut_label'),(5,'shortcut_label')):
+                         (4,'start_shortcut_label'),(5,'shortcut_label'),(6,'backend_label')):
             widget = ttk.Label(form,style='Card.TLabel')
-            widget.grid(row=row,column=0,sticky='w',padx=(0,self.px(18)),pady=self.px(6))
+            widget.grid(row=row,column=0,sticky='w',padx=(0,self.px(18)),pady=self.px(4))
             setattr(self,name,widget)
             self.form_labels.append(widget)
         self.language_choice = ttk.Combobox(form,textvariable=self.language,values=tuple(LANGUAGES),state='readonly')
-        self.language_choice.grid(row=0,column=1,sticky='ew',pady=self.px(6))
+        self.language_choice.grid(row=0,column=1,sticky='ew',pady=self.px(4))
         self.language_choice.bind('<<ComboboxSelected>>',self.apply_language)
         self.field_frames = {}
         def entry(name,variable,row,readonly=False):
             frame = ttk.Frame(form,style='Field.TFrame',padding=(self.px(8),self.px(5)))
-            frame.grid(row=row,column=1,sticky='ew',pady=self.px(6))
+            frame.grid(row=row,column=1,sticky='ew',pady=self.px(4))
             frame.columnconfigure(0,weight=1)
             field = FluentEntry(frame,textvariable=variable,width=12,
                               state='readonly' if readonly else 'normal')
@@ -225,6 +237,9 @@ class JumpRopeApp:
         self.shortcut_entry.bind('<Button-1>',self.begin_capture)
         self.shortcut_entry.bind('<FocusOut>',self.end_capture)
         self.shortcut_entry.bind('<KeyPress>',self.capture_key)
+        self.backend_choice = ttk.Combobox(form,textvariable=self.backend_display,state='readonly')
+        self.backend_choice.grid(row=6,column=1,sticky='ew',pady=self.px(4))
+        self.backend_choice.bind('<<ComboboxSelected>>',self._backend_selected)
         controls = self.controls = ttk.Frame(main)
         controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)))
         controls.columnconfigure((0,1),weight=1,uniform='actions')
@@ -236,14 +251,19 @@ class JumpRopeApp:
         self.stop_button.grid(row=0,column=1,sticky='ew',padx=(self.px(6),0))
         options = ttk.Frame(main)
         options.grid(row=6,column=0,sticky='ew')
+        options.columnconfigure(2,weight=1)
         self.diagnostics_check = ttk.Checkbutton(options,variable=self.diagnostics)
         self.diagnostics_check.grid(row=0,column=0,sticky='w')
         self.help_button = ttk.Button(options,style='Info.TButton',
             image=(self.theme.help_icon,'disabled',self.theme.help_disabled_icon),command=self.show_help)
         self.help_button.grid(row=0,column=1,padx=self.px(6))
-        logs = self.logs = ttk.Frame(main,style='Card.TFrame',padding=self.px(12))
-        logs.grid(row=8,column=0,sticky='nsew',pady=(self.px(12),0))
-        self.log = tk.Text(logs,wrap='word',state='disabled',font='TkFixedFont',height=5,
+        self.auto_latency_check = ttk.Checkbutton(options,variable=self.auto_latency)
+        self.auto_latency_check.grid(row=0,column=2,sticky='w',padx=(self.px(4),self.px(6)))
+        self.preflight_button = ttk.Button(options,style='Pill.TButton',command=self.show_preflight)
+        self.preflight_button.grid(row=0,column=3,sticky='e')
+        logs = self.logs = ttk.Frame(main,style='Card.TFrame',padding=self.px(10))
+        logs.grid(row=8,column=0,sticky='nsew',pady=(self.px(10),0))
+        self.log = tk.Text(logs,wrap='word',state='disabled',font='TkFixedFont',height=3,
             bg='white',fg=self.TEXT,relief='flat',bd=0,padx=self.px(4),pady=self.px(4))
         scroll = ttk.Scrollbar(logs,command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
@@ -312,8 +332,8 @@ class JumpRopeApp:
         self.main_frame.configure(padding=self.px(outer))
         if compact != self._compact:
             self._compact = compact
-            self.main_frame.rowconfigure(8,minsize=self.px(60 if compact else 80))
-            self.logs.configure(padding=self.px(8 if compact else 12))
+            self.main_frame.rowconfigure(8,minsize=self.px(48 if compact else 56))
+            self.logs.configure(padding=self.px(8 if compact else 10))
             for card in (self.summary,self.form):
                 card.configure(padding=self.px(padding))
                 card.grid_configure(pady=(0,self.px(gap)))
@@ -322,25 +342,71 @@ class JumpRopeApp:
             self.controls.grid_configure(pady=(0,self.px(gap)))
             self.status.grid_configure(pady=(0,self.px(gap)))
             self.instructions.grid_configure(pady=(self.px(4 if compact else 8),self.px(gap)))
-            self.logs.grid_configure(pady=(self.px(8 if compact else 12),0))
+            self.logs.grid_configure(pady=(self.px(8 if compact else 10),0))
             self.version_label.grid_configure(pady=(self.px(0 if compact else 8),0))
             for label in self.form_labels:
-                label.grid_configure(pady=self.px(3 if compact else 6))
+                label.grid_configure(pady=self.px(2 if compact else 4))
             for field in self.field_frames.values():
-                field.grid_configure(pady=self.px(3 if compact else 6))
+                field.grid_configure(pady=self.px(2 if compact else 4))
                 field.configure(padding=(self.px(8),self.px(3 if compact else 5)))
-            self.language_choice.grid_configure(pady=self.px(3 if compact else 6))
-            self.score_options.grid_configure(pady=self.px(3 if compact else 6))
+            self.language_choice.grid_configure(pady=self.px(2 if compact else 4))
+            self.backend_choice.grid_configure(pady=self.px(2 if compact else 4))
+            self.score_options.grid_configure(pady=self.px(2 if compact else 4))
             self.field_frames['score'].grid_configure(pady=0)
             self.language_choice.configure(style='Compact.TCombobox' if compact else 'TCombobox')
+            self.backend_choice.configure(style='Compact.TCombobox' if compact else 'TCombobox')
             for field in self.field_frames.values():
                 field.configure(height=self.language_choice.winfo_reqheight())
             for name in ('Primary','Secondary'):
                 self.theme.style.configure(name+'.TButton',padding=(self.px(12),self.px(10)))
         available = max(self.px(240),width-2*self.px(outer))
         self.title_label.configure(wraplength=available-self.logo_image.width()-self.px(12))
-        for widget in (self.instructions,self.status,self.counter,self.inputs_label):
+        for widget in (self.instructions,self.status,self.counter,self.inputs_label,self.telemetry_label):
             widget.configure(wraplength=max(self.px(200),available-2*self.px(padding)))
+
+    BACKEND_KEYS = ('auto', 'gpu', 'directml')
+
+    def _backend_labels(self):
+        return (self.tr('backend_auto'), self.tr('backend_gpu'), self.tr('backend_directml'))
+
+    def _selected_backend(self):
+        return self.backend_key if self.backend_key in self.BACKEND_KEYS else 'auto'
+
+    def _backend_selected(self, _event=None):
+        idx = self.backend_choice.current()
+        if 0 <= idx < len(self.BACKEND_KEYS):
+            self.backend_key = self.BACKEND_KEYS[idx]
+        self._refresh_telemetry()
+
+    def _refresh_telemetry(self, stats=None):
+        if not hasattr(self, 'telemetry_label'):
+            return
+        if stats and 'fps' in stats:
+            backend = str(stats.get('backend') or '')
+            tag = ' [CG]' if stats.get('cuda_graph') else (' [DML]' if backend.startswith('onnx') else '')
+            text_val = self.tr(
+                'telemetry_live',
+                fps=stats['fps'],
+                model=stats.get('model_ms', 0.0),
+                e2e=stats.get('e2e_ms', 0.0),
+                offset=stats.get('auto_offset_ms', 0.0),
+                tag=tag,
+            )
+            self.telemetry_label.configure(text=text_val)
+            return
+        if self._runtime_backend:
+            suffix = ' + CUDA Graph' if self._runtime_cuda_graph else ''
+            self.telemetry_label.configure(text=f'{self._runtime_backend}{suffix}')
+            return
+        key = self._selected_backend()
+        labels = self._backend_labels()
+        mode_name = labels[self.BACKEND_KEYS.index(key)]
+        if key == 'directml':
+            self.telemetry_label.configure(text=self.tr('telemetry_idle_dml'))
+        elif self._trt_cached:
+            self.telemetry_label.configure(text=self.tr('telemetry_idle_cached', mode=mode_name))
+        else:
+            self.telemetry_label.configure(text=self.tr('telemetry_idle_build', mode=mode_name))
 
     def apply_language(self,_event=None):
         self.root.title(f'Hololive Dreams — {self.tr("title")}')
@@ -349,16 +415,23 @@ class JumpRopeApp:
                 (self.score_label,'score_limit'),(self.score_unlimited,'unlimited'),
                 (self.timing_label,'timing'),(self.timing_early,'timing_early'),
                 (self.timing_late,'timing_late'),
-                (self.shortcut_label,'shortcut'),(self.start_shortcut_label,'start_shortcut'),(self.start_button,'start'),
-                (self.stop_button,'stop'),(self.diagnostics_check,'diagnostics')):
+                (self.shortcut_label,'shortcut'),(self.start_shortcut_label,'start_shortcut'),
+                (self.backend_label,'backend'),(self.start_button,'start'),
+                (self.stop_button,'stop'),(self.diagnostics_check,'diagnostics'),
+                (self.auto_latency_check,'auto_latency'),(self.preflight_button,'preflight_button')):
             value = self.tr(key)
             if key in ('start','stop'):
                 value = value.removeprefix('▶').removeprefix('■').lstrip()
             widget.configure(text=value)
+        labels = self._backend_labels()
+        self.backend_choice.configure(values=labels)
+        idx = self.BACKEND_KEYS.index(self._selected_backend())
+        self.backend_display.set(labels[idx])
         self._timing_changed()
         if not self.worker or not self.worker.is_alive():
             self.status.configure(text=self.tr('ready'),foreground=self.STATUS_COLOR)
         self.refresh_counts()
+        self._refresh_telemetry()
         self._layout_size = None
         self.schedule_resize()
 
@@ -368,6 +441,10 @@ class JumpRopeApp:
         inputs = self.session.inputs if self.session else 0
         self.counter.configure(text=self.tr('counter',done=done,target=target))
         self.inputs_label.configure(text=self.tr('inputs',count=inputs))
+        if self.worker and self.worker.is_alive() and self.session is not None:
+            stats = getattr(self.session, 'live_stats', None)
+            if stats:
+                self._refresh_telemetry(stats)
 
     def _update_score_controls(self):
         disabled=self._controls_running or self.score_mode.get()=='unlimited'
@@ -437,11 +514,13 @@ class JumpRopeApp:
         self.start_button.configure(state='disabled' if running else 'normal')
         self.stop_button.configure(state='normal' if running else 'disabled')
         self.language_choice.configure(state='disabled' if running else 'readonly')
+        self.backend_choice.configure(state='disabled' if running else 'readonly')
         self.timing_choice.set_enabled(not running)
         self.shortcut_entry.configure(state='disabled' if running else 'readonly')
         self.start_shortcut_entry.configure(state='disabled' if running else 'readonly')
         self.hotkey.configure(value=self.start_key.get(),enabled=not running and not self._closing)
-        for widget in (self.target_entry,self.diagnostics_check,self.help_button):
+        for widget in (self.target_entry,self.diagnostics_check,self.help_button,
+                       self.auto_latency_check,self.preflight_button):
             widget.configure(state='disabled' if running else 'normal')
         for frame in self.field_frames.values():
             frame.configure(style='DisabledField.TFrame' if running else 'Field.TFrame')
@@ -464,12 +543,16 @@ class JumpRopeApp:
             config = SessionConfig(rounds=int(self.target.get()),stop_hotkey=self.stop_key.get(),
                                    diagnostics=self.diagnostics.get(),
                                    timing_position=self.timing.get(),
-                                   score_limit=None if self.score_mode.get()=='unlimited' else int(self.score_amount.get()))
+                                   score_limit=None if self.score_mode.get()=='unlimited' else int(self.score_amount.get()),
+                                   backend=self._selected_backend(),
+                                   auto_latency=bool(self.auto_latency.get()))
             config.validate()
         except ValueError:
             messagebox.showerror(self.tr('error'),self.tr('invalid'),parent=self.root)
             return
         self.has_error = False
+        self._runtime_backend = None
+        self._runtime_cuda_graph = False
         self.session = self.session_factory(config,notify=lambda kind,value:self.messages.put((kind,value)))
         self.set_controls(True)
         self.refresh_counts()
@@ -512,6 +595,18 @@ class JumpRopeApp:
                 elif kind == 'hotkey_status':
                     if not value[1]:
                         self.append_log(self.tr('hotkey_error',key=value[0]))
+                elif kind == 'model_loading':
+                    if value in ('auto', 'gpu') and not self._trt_cached:
+                        self.status.configure(text=self.tr('model_building_trt'),foreground=self.STATUS_COLOR)
+                    else:
+                        self.status.configure(text=self.tr('model_preparing'),foreground=self.STATUS_COLOR)
+                elif kind == 'runtime_info':
+                    if isinstance(value, dict):
+                        self._runtime_backend = value.get('backend')
+                        self._runtime_cuda_graph = bool(value.get('cuda_graph'))
+                        if 'tensorrt' in str(self._runtime_backend or ''):
+                            self._trt_cached = True
+                        self._refresh_telemetry()
                 elif kind == 'round':
                     self.status.configure(text=self.tr('running',index=value[0],target=value[1]),foreground=self.STATUS_COLOR)
                 elif kind == 'score_limit':
@@ -525,7 +620,13 @@ class JumpRopeApp:
                     self.append_log(f'{self.tr("error")}: {value}')
                     self.status.configure(text=f'{self.tr("error")}: {value}',foreground=self.STATUS_COLOR)
                 elif kind == 'done':
+                    self._runtime_backend = None
+                    try:
+                        self._trt_cached = is_tensorrt_cached()
+                    except Exception:
+                        pass
                     self.set_controls(False)
+                    self._refresh_telemetry()
                     if not self.has_error:
                         self.status.configure(text=self.tr('stopped',reason=self.reason(self.session.stop_reason)),foreground=self.STATUS_COLOR)
         except queue.Empty:
@@ -572,6 +673,71 @@ class JumpRopeApp:
         link(project,PROJECT_URL,lambda:webbrowser.open(PROJECT_URL))
         close = ttk.Button(panel,text=self.tr('close'),style='Dialog.TButton',command=dialog.destroy)
         close.pack(anchor='e')
+        dialog.bind('<Escape>',lambda _:dialog.destroy())
+        self.center_dialog(dialog)
+        dialog.grab_set()
+        close.focus_set()
+
+    def show_preflight(self):
+        if getattr(self,'preflight_dialog',None) is not None and self.preflight_dialog.winfo_exists():
+            self.preflight_dialog.lift()
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.withdraw()
+        dialog.configure(bg=self.BG)
+        dialog.resizable(False,False)
+        dialog.title(self.tr('preflight_title'))
+        dialog.transient(self.root)
+        panel = ttk.Frame(dialog,padding=self.px(20))
+        panel.pack(fill='both',expand=True)
+        self.preflight_dialog = dialog
+        wrap = min(self.px(440),window_work_area(self.root)[0]-self.px(80))
+        ttk.Label(panel,text=self.tr('preflight_intro'),style='Muted.TLabel',wraplength=wrap,justify='left').pack(anchor='w',pady=(0,self.px(10)))
+        items_frame = ttk.Frame(panel)
+        items_frame.pack(fill='x')
+
+        section_keys = {
+            'gpu_backend': 'preflight_gpu',
+            'game_window': 'preflight_window',
+            'privileges': 'preflight_priv',
+            'display_advisory': 'preflight_hdr',
+        }
+        status_styles = {'ok': ('Ok.TLabel', 'preflight_status_ok'),
+                         'warn': ('Warn.TLabel', 'preflight_status_warn'),
+                         'error': ('Err.TLabel', 'preflight_status_error')}
+
+        def populate():
+            for child in items_frame.winfo_children():
+                child.destroy()
+            report = run_preflight(backend=self._selected_backend())
+            self._trt_cached = report.trt_cached
+            self._refresh_telemetry()
+            for item in report.items:
+                card = ttk.Frame(items_frame,style='Card.TFrame',padding=self.px(12))
+                card.pack(fill='x',pady=(0,self.px(8)))
+                card.columnconfigure(0,weight=1)
+                head = ttk.Frame(card,style='Surface.TFrame')
+                head.grid(row=0,column=0,sticky='ew')
+                head.columnconfigure(0,weight=1)
+                title_lbl = ttk.Label(head,text=self.tr(section_keys.get(item.key,item.key)),style='Card.TLabel',
+                    font=('Segoe UI',-round(10*self.dpi/72),'bold'))
+                title_lbl.grid(row=0,column=0,sticky='w')
+                st_style, st_key = status_styles.get(item.status, ('CardMuted.TLabel', 'preflight_status_warn'))
+                badge = ttk.Label(head,text=self.tr(st_key),style=st_style,
+                    font=('Segoe UI',-round(9*self.dpi/72),'bold'))
+                badge.grid(row=0,column=1,sticky='e')
+                detail_text = self.tr('preflight_hdr_detail') if item.key == 'display_advisory' else item.detail
+                ttk.Label(card,text=detail_text,style='CardMuted.TLabel',wraplength=wrap,justify='left').grid(
+                    row=1,column=0,sticky='w',pady=(self.px(4),0))
+            dialog.update_idletasks()
+
+        populate()
+        actions = ttk.Frame(panel)
+        actions.pack(fill='x',pady=(self.px(4),0))
+        recheck = ttk.Button(actions,text=self.tr('preflight_recheck'),style='Secondary.TButton',command=populate)
+        recheck.pack(side='left')
+        close = ttk.Button(actions,text=self.tr('close'),style='Dialog.TButton',command=dialog.destroy)
+        close.pack(side='right')
         dialog.bind('<Escape>',lambda _:dialog.destroy())
         self.center_dialog(dialog)
         dialog.grab_set()

@@ -245,3 +245,10 @@ Run via `tools/replay_ab.py --policies baseline v02 --workers 8`:
 - **Auto E2E Latency Compensation Verification (`AutoLatencyCompensator`):**
   - Compensates `(med_ctrl - 2.8) + 0.5 * (med_dt - 18.0) + capture_bias_ms` (`dxgi=0.0`, `mss/screen/printwindow=+6.0 ms`; `±1.5 ms` deadband, `[-8.0, +20.0] ms` clamp, `alpha=0.15`), avoiding double-counting `model_ms` already handled by `now_ns - stamp`.
   - Unit tests (`tests/test_cuda_driver.py` + `tests/test_auto_latency.py`): **`336 passed, 2 skipped, 32 deselected in 18.65s`**; `--check-jump-model-only --backend gpu` and `--backend directml` both **`passed: true, torch_imported: false`**.
+- **Phase C.7 Official 10-Round Live Verification (`diag_39` Kanade + `diag_40` Roboco, V0.5.1 CUDA Graph):**
+  - Kanade (`n=6`): `712, 276, 999, 999 (endH=2), 999, 737` (`mean=787.00, med=868.0, std=284.28, 50% 999`); Roboco (`n=4`): `621, 999 (endH=2), 664, 999 (endH=2)` (`mean=820.75, med=831.5, std=206.57, 100%>=621, 50% 999`).
+  - Combined 10 rounds: **`mean=800.50, med=868.0, std=243.77, 90%>=621, 50% 999`**, `fps=55.19–55.58`, `inf P50=4.20–4.41 ms`, `mod P50=5.43–5.66 ms`, `e2e P50=11.41–11.85 ms`, `dt>33=17`, `0/22` GPU stall fails, `v05_arc_bw_brake_hold=81/81 (100%)`, `auto_off P50=0.000 ms`.
+
+## 15. V0.6 Cross-Machine Universalization & UI Redesign
+- Added `preflight.py`, `backend` selector (`auto` / `gpu` / `directml`), `auto_latency` toggle, live `telemetry_label`, reassuring first-run TRT build message, 6-language localization in `app_locale.py`, Fluent status styles in `fluent_theme.py`, and portable `--videos-dir` CLI in `tools/replay_ab.py`.
+- Full test verification (inside `components/jump_rope`): non-GUI **`339 passed, 2 skipped, 35 deselected in 16.47s`** + GUI **`35 passed, 341 deselected in 45.14s`** (all DPIs `96/120/144/192` x 6 languages verified) = **`374 passed, 2 skipped`** total; `--check-jump-model-only` (`--backend gpu` & `--backend directml`) both `passed: true, torch_imported: false`.

@@ -22,7 +22,7 @@ from detector import Observation  # noqa: E402
 from timing_control import control_config  # noqa: E402
 from turner_vfx import TurnerVfxState  # noqa: E402
 
-VIDEOS_DIR = Path(r"D:\Holodori_JumpingRope\Holodori-videos")
+VIDEOS_DIR = Path(os.environ.get("HOLODORI_VIDEOS_DIR") or str(ROOT.parent / "Holodori-videos"))
 
 
 def make_policy(name: str):
@@ -291,11 +291,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--policies", nargs="+", default=["baseline"])
     parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 4))
+    parser.add_argument("--videos-dir", type=Path, default=VIDEOS_DIR)
     parser.add_argument("--out", type=Path, default=ROOT / "analysis_out" / "replay_ab.json")
     args = parser.parse_args()
 
     diag_files = sorted(
-        p for p in VIDEOS_DIR.rglob("diagnostics.json")
+        p for p in args.videos_dir.rglob("diagnostics.json")
         if "20261130-222306" not in str(p)
     )
     tasks: list[tuple[Path, list[str]]] = [(df, list(args.policies)) for df in diag_files]

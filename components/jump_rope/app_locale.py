@@ -301,13 +301,90 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
         'help_project': 'Proyek:'}}
 
 
-# Per-round score cap; matching keys in all interface languages.
-TEXT['en'].update({'score_limit': 'Stop score', 'unlimited': 'Unlimited', 'score_wait': 'Reached {score}; waiting for this round to end', 'invalid': 'Use 1–999 rounds, a custom stop score of 1–999, and valid shortcut keys.'})
-TEXT['zh-TW'].update({'score_limit': '停止分數', 'unlimited': '不限', 'score_wait': '已達 {score} 分，等待本局結算', 'invalid': '局數與自訂停止分數須為 1–999，快捷鍵須有效。'})
-TEXT['zh-CN'].update({'score_limit': '停止分数', 'unlimited': '不限', 'score_wait': '已达 {score} 分，等待本局结算', 'invalid': '局数和自定义停止分数须为 1–999，快捷键须有效。'})
-TEXT['ja'].update({'score_limit': '停止スコア', 'unlimited': '無制限', 'score_wait': '{score}点に到達、ラウンド終了を待機中', 'invalid': 'ラウンド数と指定停止スコアは1～999で、有効なショートカットを指定してください。'})
-TEXT['ko'].update({'score_limit': '중지 점수', 'unlimited': '제한 없음', 'score_wait': '{score}점 도달, 이번 라운드 종료 대기 중', 'invalid': '라운드 수와 지정 중지 점수는 1–999이며 단축키가 유효해야 합니다.'})
-TEXT['id'].update({'score_limit': 'Batas skor', 'unlimited': 'Tanpa batas', 'score_wait': 'Mencapai {score}, menunggu ronde berakhir', 'invalid': 'Gunakan 1–999 ronde, batas skor khusus 1–999, dan tombol pintasan yang valid.'})
+TEXT['en'].update({
+    'score_limit': 'Stop score', 'unlimited': 'Unlimited', 'score_wait': 'Reached {score}; waiting for this round to end',
+    'invalid': 'Use 1–999 rounds, a custom stop score of 1–999, and valid shortcut keys.',
+    'backend': 'GPU backend', 'backend_auto': 'Auto (Best)', 'backend_gpu': 'TensorRT (NVIDIA)', 'backend_directml': 'DirectML (Universal)',
+    'auto_latency': 'Auto latency',
+    'preflight_button': 'Env Check', 'preflight_title': 'Environment Preflight Check', 'preflight_recheck': 'Re-check',
+    'preflight_intro': 'Verify GPU runtime, 16:9 game window, and permissions before starting:',
+    'preflight_gpu': 'GPU & Runtime', 'preflight_window': 'Game Window (16:9)', 'preflight_priv': 'Input Privileges', 'preflight_hdr': 'Display & Color',
+    'preflight_status_ok': 'OK', 'preflight_status_warn': 'Notice', 'preflight_status_error': 'Issue',
+    'preflight_hdr_detail': 'Keep Windows HDR, Night Light, and GPU color filters OFF for accurate rope/VFX colors.',
+    'model_preparing': 'Loading AI model…', 'model_building_trt': 'Optimizing TensorRT engine (4–8 min first run, please wait)…',
+    'telemetry_idle_cached': 'Ready · {mode} (cached)', 'telemetry_idle_build': 'Ready · {mode} (1st run builds 4–8m)', 'telemetry_idle_dml': 'Ready · DirectML',
+    'telemetry_live': '{fps:.1f} FPS · Model {model:.1f}ms · E2E {e2e:.1f}ms · Auto {offset:+.1f}ms{tag}',
+})
+TEXT['zh-TW'].update({
+    'score_limit': '停止分數', 'unlimited': '不限', 'score_wait': '已達 {score} 分，等待本局結算',
+    'invalid': '局數與自訂停止分數須為 1–999，快捷鍵須有效。',
+    'backend': '推論後端', 'backend_auto': '自動（最佳）', 'backend_gpu': 'TensorRT (NVIDIA)', 'backend_directml': 'DirectML（通用顯卡）',
+    'auto_latency': '自動延遲補償',
+    'preflight_button': '環境健檢', 'preflight_title': '執行環境健檢', 'preflight_recheck': '重新檢查',
+    'preflight_intro': '開局前確認顯卡後端、16:9 遊戲視窗與點擊權限：',
+    'preflight_gpu': '顯卡與後端', 'preflight_window': '遊戲視窗 (16:9)', 'preflight_priv': '滑鼠輸入權限', 'preflight_hdr': '顯示與色彩',
+    'preflight_status_ok': '正常', 'preflight_status_warn': '注意', 'preflight_status_error': '異常',
+    'preflight_hdr_detail': '請保持關閉 Windows HDR、夜間光線與顯卡濾鏡，以免影響繩索與特效辨識。',
+    'model_preparing': '正在載入辨識模型…', 'model_building_trt': '首次最佳化 TensorRT 引擎（約 4–8 分鐘，請勿關閉）…',
+    'telemetry_idle_cached': '就緒 · {mode}（已快取）', 'telemetry_idle_build': '就緒 · {mode}（首次啟動編譯 4–8 分鐘）', 'telemetry_idle_dml': '就緒 · DirectML',
+    'telemetry_live': '{fps:.1f} FPS · 模型 {model:.1f}ms · 延遲 {e2e:.1f}ms · 補償 {offset:+.1f}ms{tag}',
+})
+TEXT['zh-CN'].update({
+    'score_limit': '停止分数', 'unlimited': '不限', 'score_wait': '已达 {score} 分，等待本局结算',
+    'invalid': '局数和自定义停止分数须为 1–999，快捷键须有效。',
+    'backend': '推理后端', 'backend_auto': '自动（最佳）', 'backend_gpu': 'TensorRT (NVIDIA)', 'backend_directml': 'DirectML（通用显卡）',
+    'auto_latency': '自动延迟补偿',
+    'preflight_button': '环境体检', 'preflight_title': '运行环境体检', 'preflight_recheck': '重新检查',
+    'preflight_intro': '开局前确认显卡后端、16:9 游戏窗口与点击权限：',
+    'preflight_gpu': '显卡与后端', 'preflight_window': '游戏窗口 (16:9)', 'preflight_priv': '鼠标输入权限', 'preflight_hdr': '显示与色彩',
+    'preflight_status_ok': '正常', 'preflight_status_warn': '注意', 'preflight_status_error': '异常',
+    'preflight_hdr_detail': '请保持关闭 Windows HDR、夜间模式和显卡滤镜，以免影响绳索与特效识别。',
+    'model_preparing': '正在加载识别模型…', 'model_building_trt': '首次优化 TensorRT 引擎（约 4–8 分钟，请勿关闭）…',
+    'telemetry_idle_cached': '就绪 · {mode}（已缓存）', 'telemetry_idle_build': '就绪 · {mode}（首次编译约 4–8 分钟）', 'telemetry_idle_dml': '就绪 · DirectML',
+    'telemetry_live': '{fps:.1f} FPS · 模型 {model:.1f}ms · 延迟 {e2e:.1f}ms · 补偿 {offset:+.1f}ms{tag}',
+})
+TEXT['ja'].update({
+    'score_limit': '停止スコア', 'unlimited': '無制限', 'score_wait': '{score}点に到達、ラウンド終了を待機中',
+    'invalid': 'ラウンド数と指定停止スコアは1～999で、有効なショートカットを指定してください。',
+    'backend': '推論バックエンド', 'backend_auto': '自動（最適）', 'backend_gpu': 'TensorRT (NVIDIA)', 'backend_directml': 'DirectML（汎用GPU）',
+    'auto_latency': '自動遅延補正',
+    'preflight_button': '環境チェック', 'preflight_title': '実行環境チェック', 'preflight_recheck': '再チェック',
+    'preflight_intro': '開始前にGPUランタイム・16:9ゲーム画面・権限を確認します：',
+    'preflight_gpu': 'GPUとバックエンド', 'preflight_window': 'ゲーム画面 (16:9)', 'preflight_priv': '入力権限', 'preflight_hdr': '表示と色設定',
+    'preflight_status_ok': '正常', 'preflight_status_warn': '注意', 'preflight_status_error': '要対応',
+    'preflight_hdr_detail': 'ロープやエフェクト誤認識を防ぐため、Windows HDR・夜間モード・GPUフィルターをオフにしてください。',
+    'model_preparing': 'AIモデルを読み込み中…', 'model_building_trt': '初回TensorRT最適化中（約4～8分、閉じずにお待ちください）…',
+    'telemetry_idle_cached': '待機中 · {mode}（キャッシュ済）', 'telemetry_idle_build': '待機中 · {mode}（初回ビルド約4～8分）', 'telemetry_idle_dml': '待機中 · DirectML',
+    'telemetry_live': '{fps:.1f} FPS · 推論 {model:.1f}ms · 遅延 {e2e:.1f}ms · 補正 {offset:+.1f}ms{tag}',
+})
+TEXT['ko'].update({
+    'score_limit': '중지 점수', 'unlimited': '제한 없음', 'score_wait': '{score}점 도달, 이번 라운드 종료 대기 중',
+    'invalid': '라운드 수와 지정 중지 점수는 1–999이며 단축키가 유효해야 합니다.',
+    'backend': '추론 백엔드', 'backend_auto': '자동 (최적)', 'backend_gpu': 'TensorRT (NVIDIA)', 'backend_directml': 'DirectML (범용 GPU)',
+    'auto_latency': '자동 지연 보정',
+    'preflight_button': '환경 점검', 'preflight_title': '실행 환경 점검', 'preflight_recheck': '다시 점검',
+    'preflight_intro': '시작 전에 GPU 백엔드, 16:9 게임 창, 입력 권한을 확인합니다:',
+    'preflight_gpu': 'GPU 및 백엔드', 'preflight_window': '게임 창 (16:9)', 'preflight_priv': '입력 권한', 'preflight_hdr': '화면 및 색상',
+    'preflight_status_ok': '정상', 'preflight_status_warn': '주의', 'preflight_status_error': '오류',
+    'preflight_hdr_detail': '로프 및 이펙트 인식을 위해 Windows HDR, 야간 모드, GPU 필터를 꺼 두세요.',
+    'model_preparing': 'AI 모델 불러오는 중…', 'model_building_trt': '첫 TensorRT 엔진 최적화 중(4~8분 소요, 닫지 마세요)…',
+    'telemetry_idle_cached': '준비됨 · {mode} (캐시됨)', 'telemetry_idle_build': '준비됨 · {mode} (첫 실행 빌드 4~8분)', 'telemetry_idle_dml': '준비됨 · DirectML',
+    'telemetry_live': '{fps:.1f} FPS · 모델 {model:.1f}ms · 지연 {e2e:.1f}ms · 보정 {offset:+.1f}ms{tag}',
+})
+TEXT['id'].update({
+    'score_limit': 'Batas skor', 'unlimited': 'Tanpa batas', 'score_wait': 'Mencapai {score}, menunggu ronde berakhir',
+    'invalid': 'Gunakan 1–999 ronde, batas skor khusus 1–999, dan tombol pintasan yang valid.',
+    'backend': 'Backend GPU', 'backend_auto': 'Otomatis (Terbaik)', 'backend_gpu': 'TensorRT (NVIDIA)', 'backend_directml': 'DirectML (Universal)',
+    'auto_latency': 'Latensi otomatis',
+    'preflight_button': 'Cek Lingkungan', 'preflight_title': 'Pemeriksaan Lingkungan', 'preflight_recheck': 'Periksa ulang',
+    'preflight_intro': 'Periksa GPU, jendela game 16:9, dan izin input sebelum memulai:',
+    'preflight_gpu': 'GPU & Runtime', 'preflight_window': 'Jendela Game (16:9)', 'preflight_priv': 'Izin Input', 'preflight_hdr': 'Tampilan & Warna',
+    'preflight_status_ok': 'OK', 'preflight_status_warn': 'Perhatian', 'preflight_status_error': 'Masalah',
+    'preflight_hdr_detail': 'Matikan Windows HDR, Night Light, dan filter warna GPU agar deteksi akurat.',
+    'model_preparing': 'Memuat model AI…', 'model_building_trt': 'Mengoptimalkan TensorRT (4–8 menit pertama kali, mohon tunggu)…',
+    'telemetry_idle_cached': 'Siap · {mode} (cache)', 'telemetry_idle_build': 'Siap · {mode} (build awal 4–8 mnt)', 'telemetry_idle_dml': 'Siap · DirectML',
+    'telemetry_live': '{fps:.1f} FPS · Model {model:.1f}ms · E2E {e2e:.1f}ms · Auto {offset:+.1f}ms{tag}',
+})
 
 def text(language, message_key, **values):
     fallback = TEXT['en'].get(message_key, message_key)

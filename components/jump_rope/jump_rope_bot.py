@@ -45,9 +45,17 @@ class JumpRopeBot(WindowController):
         super().__init__(config,**kwargs)
         self.detector=detector;self.control=_build_policy(
             self.config.timing_position,backend=getattr(detector,'backend',None))
-        self.latency_compensator=AutoLatencyCompensator(capture_backend=self.config.capture_backend)
+        self.latency_compensator=AutoLatencyCompensator(
+            enabled=None if self.config.auto_latency else False,
+            capture_backend=self.config.capture_backend)
         self._base_leads=_snapshot_base_leads(self.control)
         self.vfx_detector=TurnerVfxDetector()
+        self.live_stats={}
+        self._live_dt_ring=deque(maxlen=15)
+        self._live_mod_ring=deque(maxlen=15)
+        self._live_e2e_ring=deque(maxlen=15)
+        self._live_last_stamp=None
+        self._live_ticks=0
         self.pulse_factory=pulse_factory;self.pulse=None
         self.gate_type=type('SessionGate',(EventRoundGate,),{})
         self.frame_id=0;self._last_hearts=None
@@ -63,6 +71,7 @@ class JumpRopeBot(WindowController):
         if self.pulse:self.pulse.reset(reason)
         if hasattr(self,'vfx_detector') and self.vfx_detector:self.vfx_detector.reset()
         if hasattr(self,'latency_compensator') and self.latency_compensator:self.latency_compensator.clear_timestamp()
+        if hasattr(self,'_live_last_stamp'):self._live_last_stamp=None
         if reason=='heart_loss':self.control.mark_loss(time.perf_counter_ns())
         elif reason in ('capture_recovered','no_fresh_frame'):self.control.invalidate_observation()
         else:self.control.reset()
@@ -224,6 +233,24 @@ class JumpRopeBot(WindowController):
                 ctrl_cfg=getattr(self.control,'config',None)
                 if isinstance(ctrl_cfg,dict) and self._base_leads:
                     self.latency_compensator.apply_to_config(ctrl_cfg,self._base_leads)
+                if self._live_last_stamp is not None:
+                    fdt=(stamp-self._live_last_stamp)/1e6
+                    if 5.0<=fdt<=200.0:self._live_dt_ring.append(fdt)
+                self._live_last_stamp=stamp
+                self._live_mod_ring.append((inferred-model_start)/1e6)
+                self._live_e2e_ring.append((controlled-stamp)/1e6)
+                self._live_ticks+=1
+                if self._live_ticks>=15:
+                    self._live_ticks=0
+                    fps_val=1000.0/(sum(self._live_dt_ring)/len(self._live_dt_ring)) if self._live_dt_ring else 0.0
+                    self.live_stats={
+                        'fps':round(fps_val,1),
+                        'model_ms':round(sum(self._live_mod_ring)/len(self._live_mod_ring),2),
+                        'e2e_ms':round(sum(self._live_e2e_ring)/len(self._live_e2e_ring),2),
+                        'auto_offset_ms':round(auto_offset_ms,1),
+                        'backend':getattr(self.detector,'backend',None),
+                        'cuda_graph':bool(getattr(self.detector,'cuda_graph_active',False)),
+                    }
                 if decision.jump:
                     self.candidate_count+=1;sent=self.tap_jump(frame,decision,stamp)
                     if sent:self.tap_count+=1

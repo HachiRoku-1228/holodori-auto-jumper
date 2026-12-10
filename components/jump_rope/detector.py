@@ -45,7 +45,7 @@ def _resolve_engine(driver,precision,stopped):
         record=json.loads(metadata.read_text())
         if record.get('key')==fingerprint and record.get('sha256')==hashlib.sha256(engine.read_bytes()).hexdigest():return engine
     if stopped():raise InterruptedError('Model preparation stopped')
-    LOG.info('正在為目前顯示卡準備模型；完成後才會開始操作')
+    LOG.info('正在為目前顯示卡最佳化 TensorRT 引擎（首次約需 4–8 分鐘，請勿關閉程式；完成後將自動快取）')
     import tensorrt as trt
     from holodori.accelerator import load_builder_library
     load_builder_library()

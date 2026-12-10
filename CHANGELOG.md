@@ -2,7 +2,17 @@
 
 ## [Unreleased - feature/jump-rope-optimization]
 
-### V0.5.1 (TensorRT CUDA Graph Single-Submission Pipeline + Auto E2E Latency Compensation)
+### V0.6 (Cross-Machine Universalization + UI Upgrade + Official V0.5.1 Benchmark & Evolution Showcase)
+- **Phase C.7 Official 10-Round V0.5.1 Live Benchmark (`diag_39` Kanade + `diag_40` Roboco, core locked):**
+  - **Kanade (`n=6`):** `712, 276, 999, 999 (endH=2), 999, 737` (`mean=787.00, med=868.0, 50% 999`); **Roboco (`n=4`):** `621, 999 (endH=2), 664, 999 (endH=2)` (**New Roboco Mean PB `820.75`**, `100%>=621, 50% 999`); **Combined 10 rounds:** **`mean=800.50, med=868.0, 50% 999, 90%>=621`**, `fps=55.19–55.58`, `inf P50=4.20–4.41 ms`, `e2e P50=11.41–11.85 ms`, `dt>33=17` (`-88.9%`), **`0/22` GPU stall fails**, **`v05_arc_bw_brake_hold = 81/81 (100%)`**.
+- **Environment Preflight Diagnostics (`components/jump_rope/preflight.py`):**
+  - Added read-only preflight checks for GPU adapters + TensorRT cache status, 16:9 game window geometry + primary-monitor containment, UAC/UIPI elevation mismatch detection, and HDR/Night Light/filter advisory.
+- **UI Upgrade & Runtime Controls (`fluent_theme.py`, `app_locale.py`, `main_ui.py`, `batch_session.py`, `jump_rope_bot.py`, `window_control.py`, `detector.py`):**
+  - Added 1-line live FPS / Model ms / E2E ms / Auto Latency telemetry strip (`telemetry_label`), GPU Backend selector (`Auto` / `TensorRT (NVIDIA)` / `DirectML (Universal)`), `Auto Latency` toggle, color-coded `Env Check` modal (`show_preflight()` with `Re-check`), reassuring 4–8 min first-run TensorRT build status, and full 6-language translations (`en`, `zh-TW`, `zh-CN`, `ja`, `ko`, `id`).
+  - Removed hardcoded personal video directory requirement from `tools/replay_ab.py` via `--videos-dir` CLI arg and `HOLODORI_VIDEOS_DIR` env fallback.
+- **Upstream-to-Current Guide & Verification:** Added `docs/IMPROVEMENTS_FROM_UPSTREAM.md`; passed **all 339 non-GUI tests + all 35 GUI tests (374 passed, 2 skipped)** and `--check-jump-model-only` (`gpu` & `directml`).
+
+### V0.5.1 (`eba3783` — TensorRT CUDA Graph Single-Submission Pipeline + Auto E2E Latency Compensation)
 - **Phase C.7 Initial 2-Round Check (`diag_39_kanade_V0.5_PC7_six round` R1–R2, `384×640` eager TRT):**
   - Hit **`999 (endH=2)`** (`20261210-094257-200329`, `fps=52.75`, `rdet=99.36%`) and `286` (`20261210-100328-596851`, `fps=53.90`, `rdet=99.57%`), with `v05_arc_bw_brake_hold` surviving **`21/21 (100%)`** (`16 + 5` events, `near_fail=0`). Live telemetry revealed Windows WDDM DirectX ↔ CUDA context-switching kept live `inf P50 = 6.27–6.48 ms` and Task Manager `3D` busy at `~90%` despite `-39.6%` FLOPs.
 - **TensorRT CUDA Graph Single-Submission Pipeline (`components/jump_rope/cuda_driver.py`, `model_runtime.py`, `detector.py`):**
