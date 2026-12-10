@@ -66,7 +66,7 @@ def test_actual_directml_provider_must_be_present_after_initialization(monkeypat
 
 
 def test_directml_head_preserves_every_weight_initializer():
-    import onnx
+    onnx=pytest.importorskip('onnx')
     root=Path(__file__).resolve().parents[1]/'models'
     a,b=[onnx.load(str(root/name)) for name in ['rope.onnx','rope.directml.onnx']]
     assert [x.SerializeToString() for x in a.graph.initializer]==[x.SerializeToString() for x in b.graph.initializer]

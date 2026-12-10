@@ -97,6 +97,13 @@ def test_inference_error_after_start_does_not_switch_device(runtimes,monkeypatch
 
 
 def test_real_dml_initializes_even_when_gpu_imports_are_blocked():
+    import gpu_adapters
+    try:
+        has_gpu=bool(gpu_adapters.hardware_adapters())
+    except OSError:
+        has_gpu=False
+    if not has_gpu:
+        pytest.skip('No DirectX 12 hardware GPU available on this runner')
     code='''
 import sys,importlib.abc
 class NoGpu(importlib.abc.MetaPathFinder):

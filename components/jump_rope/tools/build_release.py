@@ -6,6 +6,7 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--distpath',default='dist')
     parser.add_argument('--name',default='Holodori-Auto-Jumper')
     args=parser.parse_args()
+    distpath=str(Path(args.distpath).resolve())
     root=Path(__file__).resolve().parents[1]
     repo_root=root.parents[1]
     # Optional TensorRT imports stdlib modules dynamically. Keep the interpreter
@@ -34,7 +35,7 @@ def main():
     if (repo_root/'LICENSES.md').is_file():
         extra_data.extend(['--add-data',str(repo_root/'LICENSES.md')+';.'])
     subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--windowed',
-        '--distpath',args.distpath,'--name',args.name,'--paths',str(repo_root),
+        '--distpath',distpath,'--name',args.name,'--paths',str(repo_root),
         '--hidden-import','win32timezone',
         '--hidden-import','dxcam','--collect-binaries','onnxruntime',
         '--exclude-module','torch','--exclude-module','tensorrt',
