@@ -4,13 +4,17 @@
 
 **Holodori Auto Jumper (`v1.0.0`)** is a high-precision, low-latency Windows auto-jumper for the *hololive Dreams* Jump Rope minigame (**Hoppin' Rope**), forked and deeply optimized from [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto) (`v1.3.3`).
 
-Across perception, GPU inference, physics modeling, and control strategy, this release raises average live scores from upstream `~151–278` to **`800.50` mean / `868.0` median**, with a **`50%` hit rate on the official `999` score cap** (retaining 1–2 hearts).
+Across perception, GPU inference, physics modeling, and control strategy, this release raises average live scores on **NVIDIA GPUs (with TensorRT FP16 + CUDA Graph)** from upstream `~151–278` to **`800.50` mean / `868.0` median**, with a **`50%` hit rate on the official `999` score cap** (retaining 1–2 hearts).
+
+> **Hardware & Performance Notice:**
+> - **Reaching `999` (`800.50` mean) requires an NVIDIA GPU + the TensorRT add-on (`Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`).**
+> - **DirectML** (AMD / Intel GPUs, or NVIDIA without the TensorRT pack) runs out-of-the-box as a **basic compatibility mode**, but due to higher inference latency and frame jitter at high rope speeds, live scores currently plateau around **`~100+`** (`999` is verified only on NVIDIA + TensorRT).
 
 ---
 
 ## Live Benchmark Summary
 
-Measured live on RTX 4050 Laptop (1080p windowed game, default `Timing = 0`):
+Measured live on RTX 4050 Laptop (**TensorRT FP16 + CUDA Graph**, 1080p windowed game, default `Timing = 0`):
 
 | Version | Kanade Mean / Max | Roboco Mean / Max | Combined Mean / Median | `999` Cap Rate | Key Highlights |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -46,10 +50,12 @@ For the full version-by-version engineering journey (from `v1.3.3` baseline thro
 
 1. Download `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip` from [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest).
 2. Extract the **entire folder** (keep `Holodori-Auto-Jumper.exe` and `_internal/` together).
-3. Double-click `Holodori-Auto-Jumper.exe`:
-   - Works out-of-the-box on **DirectML** (NVIDIA / AMD / Intel GPUs, no Python or CUDA install required).
-   - **(Optional, NVIDIA GPUs for peak performance):** If you want TensorRT FP16 + CUDA Graph acceleration, download `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` from the same [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) page and extract it into the folder containing `Holodori-Auto-Jumper.exe` (so `accelerators/tensorrt/` sits beside the `.exe`), then select `Auto` or `TensorRT (NVIDIA)`. First TensorRT launch takes **4–8 minutes** to compile and cache an engine for your GPU.
-4. Click **Env Check** in the UI to verify green checks, open the Jump Rope screen in *hololive Dreams*, and press **Start** (`F8`).
+3. **NVIDIA GPUs — Download & install TensorRT (Required for `999`, Strongly Recommended):**
+   - Download `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` from the same [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) page and extract it into the folder containing `Holodori-Auto-Jumper.exe` (so `accelerators/tensorrt/` sits beside the `.exe`), then keep backend on `Auto` or `TensorRT (NVIDIA)`.
+   - First TensorRT launch takes **4–8 minutes** to compile and cache an engine for your GPU (instant afterwards).
+4. **AMD / Intel GPUs or NVIDIA without TensorRT (Basic DirectML Compatibility Mode):**
+   - Double-click `Holodori-Auto-Jumper.exe` directly — **DirectML** runs out-of-the-box without Python or CUDA, though live high-speed scores typically cap around **`~100+`** due to DirectML latency/jitter. Keep **Auto Latency** ON and optionally try an earlier **Jump Timing** (`-10` to `-30 ms`).
+5. Click **Env Check** in the UI to verify green checks, open the Jump Rope screen in *hololive Dreams*, and press **Start** (`F8`).
 
 > **Character Tip:** Avoid tall headwear that could cover the yellow triangle marker above your character's head (verified well with e.g. Otonose Kanade, Roboco-san). Keep Windows HDR, Night Light, and GPU color filters OFF.
 
@@ -92,7 +98,7 @@ python -m pytest -q -m gui
 ## UI Controls Guide
 
 - **Env Check (`環境健檢`)**: Verifies GPU backend / TensorRT cache, 16:9 game window & primary display, UAC/UIPI elevation match, and HDR/color settings before playing.
-- **Auto Latency (`自動延遲補償`)**: Keep **ON** by default. Automatically measures per-PC runtime delay and capture mode (`DXGI` / `MSS`) so the timing slider works cleanly at `Default (0)` across different GPUs. Turn OFF only if you want strictly fixed manual timing.
+- **Auto Latency (`自動延遲補償`)**: Keep **ON** by default. Automatically measures per-PC runtime delay and capture mode (`DXGI` / `MSS`) to help adapt timing across GPUs (note: DirectML high-speed runs may still need manual timing adjustment and typically plateau around `~100+`). Turn OFF only if you want strictly fixed manual timing.
 - **Developer Mode (`開發者模式`)**: Keep **OFF** during normal play (adds CPU & disk overhead). Enable only when troubleshooting misses or filing an Issue; writes `diagnostics.json`, screenshots, and `diagnostics.zip` strictly to `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` (never uploaded automatically).
 
 ---

@@ -4,13 +4,17 @@
 
 **Holodori Auto Jumper (`v1.0.0`)** 는 *hololive Dreams* 의 미니게임 **점핑 로프 (Hoppin' Rope)** 를 위한 고정밀·저지연 Windows 자동 점프 프로그램입니다. 원작 오픈소스 프로젝트 [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto) (`v1.3.3`) 에서 포크하여 대대적으로 최적화했습니다.
 
-가림(오클루전) 대응 파인튜닝, 무손실 `384×640` 직사각형 추론, CUDA Graph 단일 제출, 물리 기반 제어 상태 머신 개선을 통해 실기 평균 점수를 원본 `~151–278` 점에서 **전체 평균 `800.50` / 중앙값 `868.0`** 으로 끌어올렸으며, **공식 상한 `999` 점 달성률 `50.0%` (하트 1–2개 유지)** 를 달성했습니다.
+가림(오클루전) 대응 파인튜닝, 무손실 `384×640` 직사각형 추론, CUDA Graph 단일 제출, 물리 기반 제어 상태 머신 개선을 통해 **NVIDIA GPU + TensorRT FP16 + CUDA Graph** 환경에서 실기 평균 점수를 원본 `~151–278` 점에서 **전체 평균 `800.50` / 중앙값 `868.0`** 으로 끌어올렸으며, **공식 상한 `999` 점 달성률 `50.0%` (하트 1–2개 유지)** 를 달성했습니다.
+
+> **중요 하드웨어 및 점수 안내:**
+> - **`999` 점 달성(평균 `800.50`)은 현재「NVIDIA GPU + TensorRT 추가 팩(`Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`)」환경에서만 검증되었습니다.**
+> - **DirectML**(AMD / Intel GPU, 또는 TensorRT 미설치 NVIDIA GPU)은 Python 없이 실행되는 **기본 호환 모드**이지만, 고속 구간에서의 추론 지연 및 프레임 지터로 인해 실측 점수는 약 **`100+` 점 수준**에 머뭅니다.
 
 ---
 
 ## 실기 벤치마크 요약
 
-측정 환경: RTX 4050 Laptop, 1080p 창 모드 게임, 기본값 `Timing = 0` (개발자 모드 기록 활성):
+측정 환경: RTX 4050 Laptop (**TensorRT FP16 + CUDA Graph**, 1080p 창 모드 게임, 기본값 `Timing = 0`, 개발자 모드 기록 활성):
 
 | 버전 | 카나데 평균 / 최고 | 로보코 평균 / 최고 | 종합 평균 / 중앙값 | `999` 만점률 | 주요 성과 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -46,10 +50,12 @@
 
 1. 오른쪽 **[Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest)** 에서 `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip` 을 다운로드합니다.
 2. **전체 폴더의 압축을 해제**하세요 (`Holodori-Auto-Jumper.exe` 와 `_internal/` 폴더가 함께 있어야 합니다).
-3. `Holodori-Auto-Jumper.exe` 를 실행합니다:
-   - **DirectML** 이 내장되어 있어 NVIDIA / AMD / Intel GPU 에서 Python 설치 없이 바로 실행됩니다.
-   - **(선택, NVIDIA GPU 최고 성능용)**: TensorRT FP16 + CUDA Graph 를 사용하려면 같은 [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) 페이지에서 `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` 을 받아 `Holodori-Auto-Jumper.exe` 가 있는 폴더에 압축 해제하세요(`accelerators/tensorrt/` 가 `.exe` 옆에 위치). 첫 실행 시 현재 GPU용 엔진 컴파일에 **4~8분**이 소요되며 이후 즉시 실행됩니다.
-4. UI 의 **「환경 점검」** 으로 정상 상태를 확인한 뒤 게임 줄넘기 화면에서 **「시작」** (또는 `F8`) 을 누르세요.
+3. **NVIDIA GPU (`999` 점 달성 시 필수 / 강력 권장): TensorRT 추가 팩 설치**
+   - 같은 [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) 페이지에서 `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` 을 받아 `Holodori-Auto-Jumper.exe` 가 있는 폴더에 압축 해제하세요(`accelerators/tensorrt/` 가 `.exe` 옆에 위치). 백엔드는 「자동」 또는 「TensorRT」를 유지합니다.
+   - 첫 실행 시 현재 GPU용 엔진 컴파일에 **4~8분**이 소요되며 이후 즉시 실행됩니다.
+4. **AMD / Intel GPU 또는 TensorRT 미설치 환경(DirectML 기본 호환 모드)**:
+   - `Holodori-Auto-Jumper.exe` 를 바로 실행하면 내장 **DirectML** 로 동작하지만, 고속 구간 추론 지연으로 인해 실측 점수는 약 **`100+` 점 수준**에 머뭅니다(`999` 보장 대상 외). **「자동 지연 보정」** 은 켜 둔 상태로 두고, 필요 시 점프 타이밍을 조금 더 이르게(`-10`~`-30 ms`) 조절해 보세요.
+5. UI 의 **「환경 점검」** 으로 정상 상태를 확인한 뒤 게임 줄넘기 화면에서 **「시작」** (또는 `F8`) 을 누르세요.
 
 > **캐릭터 선택 팁:** 머리 위 노란 삼각형 마커를 가리는 **큰 모자나 높은 장식이 없는 캐릭터**를 권장합니다(카나데·로보코 `999` 검증 완료). Windows HDR, 야간 모드, GPU 색상 필터는 꺼 두세요.
 
@@ -90,7 +96,7 @@ python -m pytest -q -m gui
 ## UI 옵션 안내
 
 - **환경 점검 (Env Check)**: GPU 백엔드, 16:9 게임 창, 주 모니터 여부, 게임과 프로그램의 권한 일치를 확인합니다.
-- **자동 지연 보정 (Auto Latency)**: **기본 켜짐 상태를 권장**합니다. 다양한 GPU 환경에서도 슬라이더 `0` 기준으로 자동 보정하며, 수동 슬라이더 값만 고정해 사용하려면 끄세요.
+- **자동 지연 보정 (Auto Latency)**: **기본 켜짐 상태를 권장**합니다. PC 환경별 지연에 맞춰 자동 보정합니다(단, DirectML 고속 구간은 추론 지연 영향으로 보통 `100+` 점 수준에 머물며 필요 시 수동 조절을 병행하세요). 수동 슬라이더 값만 고정해 사용하려면 끄세요.
 - **개발자 모드 (Developer Mode)**: **일반 플레이 시 꺼 두세요** (스크린샷 및 JSON 저장으로 부하가 증가합니다). 버그 제보나 실패 분석 시에만 켜면 `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` 에만 로컬 저장되며 자동 업로드되지 않습니다.
 
 ---

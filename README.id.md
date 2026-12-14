@@ -4,13 +4,17 @@
 
 **Holodori Auto Jumper (`v1.0.0`)** adalah alat lompat otomatis Windows berpresisi tinggi dan latensi rendah untuk minigame lompat tali (*Hoppin' Rope*) di *hololive Dreams*, di-fork dan dioptimalkan secara mendalam dari proyek open-source asli [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto) (`v1.3.3`).
 
-Melalui fine-tuning tahan oklusi, inferensi persegi panjang `384×640` tanpa kehilangan detail, eksekusi tunggal CUDA Graph, dan kontroler berbasis fisika, rata-rata skor langsung meningkat dari `~151–278` pada versi asli menjadi **rata-rata `800.50` / median `868.0`**, dengan tingkat pencapaian **batas skor resmi `999` sebesar `50.0%`** (menyisakan 1–2 nyawa).
+Melalui fine-tuning tahan oklusi, inferensi persegi panjang `384×640` tanpa kehilangan detail, eksekusi tunggal CUDA Graph, dan kontroler berbasis fisika, rata-rata skor langsung pada **GPU NVIDIA (dengan TensorRT FP16 + CUDA Graph)** meningkat dari `~151–278` pada versi asli menjadi **rata-rata `800.50` / median `868.0`**, dengan tingkat pencapaian **batas skor resmi `999` sebesar `50.0%`** (menyisakan 1–2 nyawa).
+
+> **Catatan Penting Perangkat Keras & Skor:**
+> - **Skor `999` (`800.50` rata-rata) saat ini hanya terverifikasi pada GPU NVIDIA dengan paket akselerasi TensorRT (`Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`).**
+> - **DirectML** (GPU AMD / Intel, atau NVIDIA tanpa paket TensorRT) berfungsi sebagai **mode kompatibilitas dasar** tanpa instalasi Python, tetapi karena latensi inferensi dan jitter pada kecepatan tinggi, skor langsung umumnya bertahan di sekitar **`~100+`**.
 
 ---
 
 ## Ringkasan Benchmark Langsung
 
-Diuji pada RTX 4050 Laptop (jendela game 1080p, `Timing = 0` bawaan):
+Diuji pada RTX 4050 Laptop (**TensorRT FP16 + CUDA Graph**, jendela game 1080p, `Timing = 0` bawaan):
 
 | Versi | Rata-rata / Maks Kanade | Rata-rata / Maks Roboco | Rata-rata / Median Gabungan | Tingkat `999` | Poin Penting |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -46,10 +50,12 @@ Dokumentasi teknis lengkap evolusi algoritma tersedia di:
 
 1. Unduh `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip` dari **[Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest)**.
 2. Ekstrak **seluruh folder** (jaga `Holodori-Auto-Jumper.exe` tetap bersama folder `_internal/`).
-3. Jalankan `Holodori-Auto-Jumper.exe`:
-   - Sudah membawa **DirectML** (langsung berjalan di GPU NVIDIA / AMD / Intel tanpa instalasi Python).
-   - **(Opsional NVIDIA)**: Untuk performa puncak TensorRT FP16 + CUDA Graph, unduh `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` dari halaman [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) yang sama dan ekstrak ke folder `Holodori-Auto-Jumper.exe` (pastikan `accelerators/tensorrt/` berada di sebelah `.exe`). Pembuatan cache pertama kali memakan waktu **4–8 menit**.
-4. Klik **Cek Lingkungan** di UI untuk memastikan semua hijau, buka layar lompat tali di *hololive Dreams*, lalu tekan **Mulai** (`F8`).
+3. **GPU NVIDIA (Wajib untuk `999` — Sangat Disarankan): Pasang paket TensorRT**
+   - Unduh `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` dari halaman [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) yang sama dan ekstrak ke folder `Holodori-Auto-Jumper.exe` (pastikan `accelerators/tensorrt/` berada di sebelah `.exe`), lalu pilih backend `Auto` atau `TensorRT`.
+   - Pembuatan cache pertama kali memakan waktu **4–8 menit** (langsung terbuka setelahnya).
+4. **GPU AMD / Intel atau NVIDIA tanpa TensorRT (Mode Kompatibilitas Dasar DirectML):**
+   - Jalankan `Holodori-Auto-Jumper.exe` langsung — **DirectML** berjalan tanpa Python, tetapi skor langsung pada kecepatan tinggi umumnya berkisar **`~100+`** (bukan jaminan `999`). Pertahankan **Auto Latency** aktif dan coba majukan **Jump Timing** (`-10` hingga `-30 ms`).
+5. Klik **Cek Lingkungan** di UI untuk memastikan semua hijau, buka layar lompat tali di *hololive Dreams*, lalu tekan **Mulai** (`F8`).
 
 > **Tips Karakter:** Hindari topi tinggi atau hiasan kepala yang menutupi tanda segitiga kuning di atas kepala karakter (teruji sangat baik pada Kanade dan Roboco). Matikan Windows HDR, Night Light, dan filter warna GPU.
 

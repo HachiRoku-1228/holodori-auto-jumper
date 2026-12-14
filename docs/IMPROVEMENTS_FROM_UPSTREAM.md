@@ -4,7 +4,7 @@
 
 ---
 
-## 一、實機成果總覽（RTX 4050 Laptop，1080p 視窗化、Timing `0`）
+## 一、實機成果總覽（RTX 4050 Laptop + TensorRT FP16 / CUDA Graph，1080p 視窗化、Timing `0`）
 
 | 版本階段 | Kanade（小雞）均分 / 最高 | Roboco 均分 / 最高 | 10 局總平均 / 中位數 | 999 滿分率 | 實機關鍵指標 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -15,7 +15,8 @@
 | **V0.4.4 – V0.4.5（高跳系統 + 外科門控）** | `713.8–852.2` / **`999`** | `659.8–713.0` / **`999`** | `692.2–796.5` | `20%–30%` | 雙角色皆破 `999`，確立 Key-Up 物理模型 |
 | **V0.5 – V0.5.1 / V0.6（`384×640` + CUDA Graph + `bw` 急煞修復）** | **`787.00`** / **`999`** | **`820.75`** / **`999`** | **`800.50` / `868.0`** | **`50.0% (5/10)`** | **90% 場次 `>= 621`**、**`55.2–55.6 FPS`**、**`0` 次 GPU 卡頓死** |
 
-> 總計跨度：從上游平均 **151–278 分** 提升至 **800.50 分（中位數 868.0）**，達到官方計分上限 **`999` 分且保留 1–2 顆愛心**。
+> 總計跨度：於 **NVIDIA + TensorRT** 下從上游平均 **151–278 分** 提升至 **800.50 分（中位數 868.0）**，達到官方計分上限 **`999` 分且保留 1–2 顆愛心**。
+> **註記：** 上述 `800.50` / `999` 成績僅代表 **NVIDIA GPU + TensorRT FP16 + CUDA Graph**；使用 **DirectML**（非 N 卡或未裝 TensorRT 加速包）時，高分段繩速受限於較高推論延遲與抖動，實機分數通常停在 **`100` 多分左右**。
 
 ---
 
@@ -27,7 +28,7 @@
   - 盲測困難組（`diag_25..26`）：漏檢/縮水率 `-66.7%`、`mean IoU` `0.34 -> 0.66`、Roboco 失誤窗漏檢 **`-81.3%`**。
 - **V0.5 無損 `384×640` 矩形模型與泛用推論（`-39.6%` 計算量）：** 將模型與前處理（[model_runtime.py](../components/jump_rope/model_runtime.py)）改為支援任意 stride-32 矩形 `(H, W)`，經 10-epoch `rect=True` 微調後，運算量由 `5.3 -> 3.2 GFLOPs` 且盲測全面反超 `640×640`：
   - 極難遮擋 `HARD_17` 達 **`17/17` (`IoU 0.7725`)**、乾淨基準 `CLEAN_260` **`100% / 100%`**、Roboco 失誤窗漏檢再降到 **`1` 次（vs 原版 32 次，`-96.9%`）**。
-  - DirectML 推論延遲大降 **`-37.7%`（`12.07 -> 7.52 ms`）**，讓無 TensorRT / 非 NVIDIA 玩家也有流暢表現。
+  - DirectML 離線推論延遲大降 **`-37.7%`（`12.07 -> 7.52 ms`）**，大幅減輕 DirectML 基礎運算負擔（惟實機高分段 `999` 表現目前仍需搭配 NVIDIA TensorRT 與 CUDA Graph）。
 
 ### 2. GPU Runtime 革新：CUDA Graph 單次提交，解決 WDDM 搶排程
 實機剖析（`diag_39` 前期）發現，Windows WDDM 下遊戲 DirectX 與 TensorRT CUDA 逐層提交上百個小 Kernel 會頻繁發生 Context Switch，使推論延遲膨脹至離線的兩倍。
@@ -50,7 +51,7 @@
 
 ### 5. 跨硬體通用化、擷取備援與新版介面（V0.0 & V0.6）
 為了讓不同配備的玩家下載後也能穩定拿高分：
-- **自動端到端延遲補償（`AutoLatencyCompensator`，[timing_control.py](../components/jump_rope/timing_control.py)）：** 依據每台電腦實測的 `control_ms`、採樣半週期 `0.5 * dt_ms` 與擷取後端延遲偏差（`DXGI 0 ms` vs `MSS/Screen +6 ms`）動態平滑補償起跳時機，讓高階 N 卡或入門顯卡/DirectML 都能在預設 `Timing = 0` 下對齊真實物理節拍（可於 UI 一鍵開關）。
+- **自動端到端延遲補償（`AutoLatencyCompensator`，[timing_control.py](../components/jump_rope/timing_control.py)）：** 依據每台電腦實測的 `control_ms`、採樣半週期 `0.5 * dt_ms` 與擷取後端延遲偏差（`DXGI 0 ms` vs `MSS/Screen +6 ms`）動態平滑補償起跳時機，協助不同 GPU 適配起跳基準（可於 UI 一鍵開關；目前實機破 `999` 仍需搭配 NVIDIA TensorRT）。
 - **DXGI 多顯卡探測 + `MssCapture` 自動降級（[vision.py](../components/jump_rope/vision.py)）：** 解決筆電雙顯卡（iGPU 驅動螢幕、dGPU 跑遊戲）造成的 DXGI 初始化失敗，並提供 `Auto / TensorRT / DirectML` 手動切換。
 - **環境一鍵健檢與介面升級（[preflight.py](../components/jump_rope/preflight.py)、[main_ui.py](../components/jump_rope/main_ui.py)）：** 開局前自動檢查 16:9 視窗比例、是否位於主螢幕、系統管理員權限是否與遊戲一致（防 Windows UIPI 靜默擋點擊）、HDR/護眼濾鏡提醒，加上即時 FPS / 延遲監控條與「首次編譯 TensorRT 需等 4–8 分鐘」友善提示（完整支援六國語言）。
 

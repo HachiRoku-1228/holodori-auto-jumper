@@ -4,13 +4,17 @@
 
 **Holodori Auto Jumper（`v1.0.0`）** 是专为《hololive Dreams》小游戏“蹦蹦大跳绳（Hoppin' Rope）”打造的高精度、低延迟 Windows 自动跳绳工具。本项目分叉并深度优化自原作者开源的 [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto)（`v1.3.3`）。
 
-通过模型抗遮挡微调、无损 `384×640` 矩形推理、CUDA Graph 单次提交与物理状态机升级，实机平均分数从上游的 `~151–278` 分大幅提升至 **总平均 `800.50` 分 / 中位数 `868.0` 分**，并达成 **官方 `999` 分封顶达成率 `50.0%`（保留 1–2 颗爱心）**。
+通过模型抗遮挡微调、无损 `384×640` 矩形推理、CUDA Graph 单次提交与物理状态机升级，在 **NVIDIA 显卡搭配 TensorRT FP16 + CUDA Graph** 下，实机平均分数从上游的 `~151–278` 分大幅提升至 **总平均 `800.50` 分 / 中位数 `868.0` 分**，并达成 **官方 `999` 分封顶达成率 `50.0%`（保留 1–2 颗爱心）**。
+
+> **重要硬件与分数提醒：**
+> - **达到 `999` 封顶（均分 `800.50`）目前仅于“NVIDIA 显卡 + TensorRT 加速包（`Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`）”验证达成。**
+> - **DirectML**（AMD / Intel 显卡，或未安装 TensorRT 加速包的 N 卡）属于**基础兼容模式**（开箱即跑），但受限于高分段绳速下的推理延迟与帧率抖动，实测分数多落在 **`100` 多分左右**。
 
 ---
 
 ## 实机成绩对比
 
-测试环境：RTX 4050 Laptop、1080p 窗口化游戏、默认 `Timing = 0`（开启开发者模式录制）：
+测试环境：RTX 4050 Laptop（**TensorRT FP16 + CUDA Graph**、1080p 窗口化游戏、默认 `Timing = 0`、开启开发者模式录制）：
 
 | 版本阶段 | Kanade（小鸡）均分 / 最高 | Roboco 均分 / 最高 | 10 局总平均 / 中位数 | `999` 满分率 | 关键实机表现 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -36,7 +40,7 @@
 3. **Key-Up 物理高跳与急刹对策（`v05_arc_bw_brake_hold`）**
    - 实证游戏为“松开按键瞬间起跳”，引入 `100–115 ms` 长按高跳破解红火加速减速陷阱；搭配 `1/f` 不对称 `floor HALF_B` 提前补偿、Kalman 同家族相位继承、以及针对“蓝风结束顶端急刹”的闭环防线（实机 `81 / 81` 次 **100% 过关**）。
 4. **跨硬件泛用化与新版操作界面**
-   - **自动延迟补偿（`AutoLatencyCompensator`）**：自动测量不同电脑的控制耗时与捕获方式（`DXGI` vs `MSS`）并平滑修正节拍，让高中低端显卡在默认 `Timing = 0` 下都能稳定起跳。
+   - **自动延迟补偿（`AutoLatencyCompensator`）**：自动测量不同电脑的控制耗时与捕获方式（`DXGI` vs `MSS`）并平滑修正节拍，协助各类硬件对齐起跳基准。
    - **一键环境体检（`环境体检`）**：开局前检查显卡后端／TensorRT 缓存、16:9 窗口与主屏幕位置、管理员权限一致与否（防 UIPI 拦截点击），并提醒关闭 HDR／夜间模式。
    - 支持手动切换 `自动 / TensorRT / DirectML` 后端、实时 FPS／延迟监控条与六国语言界面。
 
@@ -46,10 +50,12 @@
 
 1. 前往右侧 **[Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest)** 下载 `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip`。
 2. 将**整个文件夹完整解压**（请勿只单独移动 `.exe`，需保留同层的 `_internal/` 文件夹）。
-3. 双击运行 `Holodori-Auto-Jumper.exe`：
-   - 内置 **DirectML**，NVIDIA / AMD / Intel 显卡均可免装 Python 直接游玩。
-   - **（可选，NVIDIA 显卡追求极致低延迟）**：若想启用 TensorRT FP16 + CUDA Graph 加速，可从同一个 [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) 页面下载 `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`，解压覆盖进 `Holodori-Auto-Jumper.exe` 同级文件夹（确保 `accelerators/tensorrt/` 位于 `.exe` 旁边）并保持后端为“自动”或“TensorRT”。首次启动 TensorRT 需编译当前显卡缓存引擎，约需等待 **4–8 分钟**（完成后以后均秒开）。
-4. 开局前先点击界面的 **“环境体检”** 确认全部绿灯，进入《hololive Dreams》跳绳界面后点击 **“开始”**（或按 `F8`）即可。
+3. **NVIDIA 显卡冲 `999` 必装／强烈推荐：加装 TensorRT 加速包**
+   - 请从同一个 [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) 页面下载 `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`，解压覆盖进 `Holodori-Auto-Jumper.exe` 同级文件夹（确保 `accelerators/tensorrt/` 位于 `.exe` 旁边），并保持后端为“自动”或“TensorRT”。
+   - 首次启动 TensorRT 需编译当前显卡缓存引擎，约需等待 **4–8 分钟**（完成后以后均秒开）。
+4. **AMD / Intel 显卡或未装 TensorRT 的 N 卡（基础 DirectML 兼容模式）**：
+   - 直接双击 `Holodori-Auto-Jumper.exe` 即可通过内置 **DirectML** 免装 Python 运行；但受限于高分段推理延迟，目前实测分数多停在 **`100` 多分左右**（非 `999` 性能保证）。建议保持 **“自动延迟补偿”** 开启，并可视情况把 **“起跳时机”** 调早（例如 `-10` ~ `-30 ms`）微调。
+5. 开局前先点击界面的 **“环境体检”** 确认全部绿灯，进入《hololive Dreams》跳绳界面后点击 **“开始”**（或按 `F8`）即可。
 
 > **角色选用建议：** 请选用**头顶没有高帽或垂饰遮挡黄色三角形标记**的角色（实测 **奏 Kanade**、**萝卜子 Roboco-san** 均可突破 999），并建议关闭 Windows HDR、夜间模式和显卡滤镜。
 
@@ -92,7 +98,7 @@ python -m pytest -q -m gui
 ## 界面选项与高级说明
 
 - **环境体检（Env Check）**：快速检查 GPU 后端、游戏窗口比例（建议 16:9 如 `1280×720` 或 `1920×1080`）、主屏幕位置及 Windows 权限一致性（游戏若以管理员运行，本工具也需以管理员运行）。
-- **自动延迟补偿（Auto Latency）**：**建议保持开启（默认）**。自动根据当前设备与捕获方式的延迟进行平滑校准，跨硬件无需手动测延迟。仅当你希望纯靠上方滑块固定提前/推迟毫秒数时再关闭。
+- **自动延迟补偿（Auto Latency）**：**建议保持开启（默认）**。自动根据当前设备与捕获方式的延迟进行平滑校准，协助适配不同硬件环境（若使用 DirectML 跑高分段，仍可视手感微调起跳时机，实测多落在 `100` 多分）。仅当你希望纯靠上方滑块固定提前/推迟毫秒数时再关闭。
 - **开发者模式（Developer Mode）**：**日常游玩请保持关闭**（开启会持续编码保存截图并增加 CPU/磁盘负担）。仅在需要反馈 Bug 或进行失误分析时勾选，数据仅保存在本地 `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` 并打包 `diagnostics.zip`，绝不会自动上传任何数据。
 
 ---

@@ -4,13 +4,17 @@
 
 **Holodori Auto Jumper（`v1.0.0`）** は、*hololive Dreams* のミニゲーム「大なわとび（Hoppin' Rope）」向けに精度と低遅延を追求した Windows 用自動ジャンプツールです。原作者によるオープンソースプロジェクト [`harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto`](https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto)（`v1.3.3`）をベースにフォークし、大幅な最適化を行っています。
 
-遮蔽耐性のファインチューニング、ロスレス `384×640` 矩形推論、CUDA Graph 単一サブミッション、物理制御ステートマシンの刷新により、実機平均スコアをオリジナル版の `~151–278` から **平均 `800.50` / 中央値 `868.0`** まで引き上げ、**公式カンスト `999` 達成率 `50.0%`（ハート 1～2 残し）** を記録しました。
+遮蔽耐性のファインチューニング、ロスレス `384×640` 矩形推論、CUDA Graph 単一サブミッション、物理制御ステートマシンの刷新により、**NVIDIA GPU + TensorRT FP16 + CUDA Graph** 環境での実機平均スコアをオリジナル版の `~151–278` から **平均 `800.50` / 中央値 `868.0`** まで引き上げ、**公式カンスト `999` 達成率 `50.0%`（ハート 1～2 残し）** を記録しました。
+
+> **重要なハードウェア・スコアに関する注意：**
+> - **`999` 達成（平均 `800.50`）は「NVIDIA GPU + TensorRT 追加パック（`Holodori-Auto-Jumper-v1.0.0-tensorrt.zip`）」環境でのみ検証されています。**
+> - **DirectML**（AMD / Intel GPU、または TensorRT 未導入の NVIDIA GPU）は**基本互換モード**として Python 不要で動作しますが、高スコア帯での推論遅延・ジッターにより、実機スコアは **`100` 点台程度**にとどまります。
 
 ---
 
 ## 実機ベンチマーク比較
 
-測定環境：RTX 4050 Laptop、1080p ウィンドウ表示、デフォルト設定 `Timing = 0`（開発者モード記録有効）：
+測定環境：RTX 4050 Laptop（**TensorRT FP16 + CUDA Graph**、1080p ウィンドウ表示、デフォルト設定 `Timing = 0`、開発者モード記録有効）：
 
 | バージョン | 奏（Kanade）平均 / 最高 | ロボ子さん 平均 / 最高 | 合計平均 / 中央値 | `999` カンスト率 | 主な改善ポイント |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -46,10 +50,12 @@
 
 1. 右側の **[Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest)** から `Holodori-Auto-Jumper-v1.0.0-windows-x64.zip` をダウンロードします。
 2. **フォルダ全体**を解凍してください（`Holodori-Auto-Jumper.exe` 単体で移動せず、同じフォルダの `_internal/` を残してください）。
-3. `Holodori-Auto-Jumper.exe` を起動します：
-   - **DirectML** を内蔵しており、NVIDIA / AMD / Intel GPU なら Python 導入不要ですぐに動作します。
-   - **（任意・NVIDIA GPU で最高速を出したい場合）**：同じ [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) ページから `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` をダウンロードし、`Holodori-Auto-Jumper.exe` と同じフォルダへ展開（`accelerators/tensorrt/` が `.exe` の隣にある状態）すると TensorRT FP16 + CUDA Graph が有効になります。初回のみ GPU 用エンジンの構築に **4～8 分**かかります（2 回目以降は即起動）。
-4. UI 右下の **「環境チェック」** で正常を確認し、*hololive Dreams* のなわとび画面に入って **「開始」**（または `F8`）を押してください。
+3. **NVIDIA GPU で `999` を狙う場合（必須・強く推奨）：TensorRT 追加パックを導入**
+   - 同じ [Releases](https://github.com/HachiRoku-1228/holodori-auto-jumper/releases/latest) ページから `Holodori-Auto-Jumper-v1.0.0-tensorrt.zip` をダウンロードし、`Holodori-Auto-Jumper.exe` と同じフォルダへ展開（`accelerators/tensorrt/` が `.exe` の隣にある状態）して、バックエンドを「自動」または「TensorRT」にします。
+   - 初回のみ GPU 用エンジンの構築に **4～8 分**かかります（2 回目以降は即起動）。
+4. **AMD / Intel GPU または TensorRT 未導入時（DirectML 基本互換モード）**：
+   - `Holodori-Auto-Jumper.exe` をそのまま起動すると内蔵 **DirectML** で動作しますが、高速域の推論遅延により実測スコアは **`100` 点台程度**になります（`999` 保証対象外）。「自動遅延補正」はオンのままにし、必要に応じてジャンプタイミングを早め（`-10`～`-30 ms`）に調整してみてください。
+5. UI 右下の **「環境チェック」** で正常を確認し、*hololive Dreams* のなわとび画面に入って **「開始」**（または `F8`）を押してください。
 
 > **キャラクター選びのヒント：** 頭上の黄色の三角マーカーを隠す**高い帽子や大きな頭飾りのないキャラ**をおすすめします（**音乃瀬奏**、**ロボ子さん** で `999` 達成を確認済み）。Windows HDR・夜間モード・GPU カラーフィルターはオフにしてください。
 
@@ -90,7 +96,7 @@ python -m pytest -q -m gui
 ## UI オプションの説明
 
 - **環境チェック（Env Check）**：GPU バックエンド、16:9 ウィンドウ比率、メインモニター配置、ゲームとツールの権限一致（ゲームを管理者実行している場合はツールも管理者実行が必要）を確認します。
-- **自動遅延補正（Auto Latency）**：**既定でオンのまま**にしてください。異なる GPU でもデフォルト `0` のままタイミングを自動合わせ込みします。手動スライダーのみで固定調整したい場合のみオフにしてください。
+- **自動遅延補正（Auto Latency）**：**既定でオンのまま**にしてください。PC ごとの遅延に合わせて自動補正を行います（DirectML での高速域は遅延の影響を受けやすく、通常 `100` 点台程度で頭打ちになるため必要に応じて手動スライダーも併用してください）。手動スライダーのみで固定調整したい場合のみオフにしてください。
 - **開発者モード（Developer Mode）**：**通常プレイ時はオフ**を推奨します（録画・JSON 保存による負荷が増えます）。不具合報告や原因調査時のみオンにしてください。データはローカルの `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` のみに保存され、自動送信は一切行われません。
 
 ---
