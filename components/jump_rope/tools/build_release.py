@@ -1,4 +1,5 @@
 """Build the DirectML program; optional NVIDIA libraries stay outside the core."""
+from importlib.util import find_spec
 from pathlib import Path
 import argparse,subprocess,sys
 
@@ -14,7 +15,10 @@ def main():
     excluded_stdlib={'antigravity','this','idlelib','turtledemo','turtle','ensurepip','venv','test'}
     standard=[]
     for name in sorted(sys.stdlib_module_names):
-        if name not in excluded_stdlib and not name.startswith(('_test','__')):
+        if name in excluded_stdlib or name.startswith(('_test','__')):
+            continue
+        # sys.stdlib_module_names also lists modules unavailable on this platform.
+        if find_spec(name) is not None:
             standard.extend(['--hidden-import',name])
     extra_hidden = [
         'holodori', 'holodori.accelerator',
